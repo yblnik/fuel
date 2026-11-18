@@ -8,6 +8,7 @@ import { auditFields } from './audit-fields.js';
 export { client } from './audit-fields.js';
 export { testOAuthClients, testOAuthRequests, testOAuthTokens } from '../spike/oauth-schema.js';
 export { exercises, workoutTemplates, rotationState, workoutSessions, setLogs, bodyNotes, workoutCode, workoutStatus, equipment } from '../domain/training-schema.js';
+export { glucoseReadings, dexcomConnections, source as glucoseSource, region as dexcomRegion } from '../glucose/schema.js';
 
 export const basis = pgEnum('weight_basis', bases);
 export const source = pgEnum('food_source', foodSources);

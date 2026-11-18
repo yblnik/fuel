@@ -13,11 +13,14 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { output } from 'zod';
 import { createApp } from '../src/app.js';
 import { connect } from '../src/db/connect.js';
-import { events, foodEntries } from '../src/db/schema.js';
+import { dexcomConnections, events, foodEntries } from '../src/db/schema.js';
 import type { FoodEntryInput } from '../src/domain/contracts.js';
 import { createFuel } from '../src/domain/fuel.js';
 import { createDiary } from '../src/domain/diary.js';
 import { createTraining } from '../src/domain/training.js';
+import { parseClarity } from '../src/glucose/clarity.js';
+import { createDexcom, importPersonalGlucose } from '../src/glucose/dexcom.js';
+import { callGlucoseTool, glucoseTools } from '../src/glucose/tools.js';
 import { spikeTools } from '../src/spike/contracts.js';
 import type { SpikeTool } from '../src/spike/contracts.js';
 
@@ -74,7 +77,7 @@ afterAll(async () => {
 beforeEach(async () => {
   const clearDiary = sql`truncate events, food_entries, recipes, foods, profile_kv, meal_plans,
     grocery_items, grocery_lists, handoff_notes, day_notes, exercises, workout_templates, rotation_state,
-    workout_sessions, set_logs, body_notes, owner_sessions`;
+    workout_sessions, set_logs, body_notes, owner_sessions, glucose_readings, dexcom_connections`;
   await Promise.all([connection.db.execute(clearDiary), spikeConnection.db.execute(clearDiary)]);
 });
 
@@ -93,6 +96,64 @@ async function bread() {
 }
 
 describe('food diary on PostgreSQL', () => {
+  it('uses isolated recorded CGM samples for a timed meal and ignores Clarity metadata', async () => {
+    const { entries: [meal] } = await fuel.logFood('pwa', {
+      idempotency_key: 'timed-lunch', entries: [freeEntry({ eaten_at: '2026-11-18T10:00:00Z' })],
+    });
+    const timestamp = Date.parse('2026-11-18T10:00:00Z');
+    const samples = Array.from({ length: 63 }, (_, i) => {
+      const time = new Date(timestamp + (i - 3) * 300_000).toISOString().slice(0, 19);
+      const value = i <= 3 ? 100 : i <= 30 ? 100 + i : 120;
+      return `${time},EGV,${value}`;
+    });
+    const csv = ['Timestamp (YYYY-MM-DDThh:mm:ss),Event Type,Glucose Value (mg/dL)', ',Name,', ...samples, '2026-10-25T03:10:00,EGV,111', '2026-11-18T11:00:00,EGV,High'].join('\n');
+    const parsed = parseClarity(csv, 'UTC');
+    expect(parsed.ignored).toBe(1);
+    expect(parsed.unreadable).toBe(1);
+    expect(() => parseClarity('Timestamp (YYYY-MM-DDThh:mm:ss),Event Type,Glucose Value (mg/dL)\n2026-10-25T03:10:00,EGV,111', 'Europe/Kyiv')).toThrow();
+    expect((await importPersonalGlucose(connection.db, parsed.values)).inserted).toBe(64);
+    expect((await importPersonalGlucose(connection.db, parsed.values)).duplicates).toBe(64);
+    const response = glucoseTools.get_meal_response.outputSchema.parse(await callGlucoseTool(connection.db, 'get_meal_response', { entry_id: meal!.id }));
+    expect(response).toMatchObject({ unit: 'mmol/L', n: 48, coverage_pct: 100, baseline: 5.5, peak: 7.2, minutes_to_peak: 135, warnings: [] });
+    const day = glucoseTools.get_glucose.outputSchema.parse(await callGlucoseTool(connection.db, 'get_glucose', { start: date, end: date }));
+    expect(day.summary.n).toBe(63);
+    const sandbox = glucoseTools.get_glucose.outputSchema.parse(await callGlucoseTool(connection.db, 'get_glucose', { start: date, end: date, dataset: 'sandbox' }));
+    expect(sandbox.summary.n).toBe(0);
+  });
+
+  it('exchanges mocked Dexcom credentials, persists them encrypted, and isolates simulated data', async () => {
+    const transport: typeof fetch = async (input, options) => {
+      const url = new URL(String(input));
+      expect(url.origin).toBe('https://sandbox-api.dexcom.com');
+      if (url.pathname.endsWith('/token')) {
+        expect(options?.body).toBeInstanceOf(URLSearchParams);
+        return Response.json({ access_token: 'synthetic-access', refresh_token: 'synthetic-refresh', expires_in: 7200 });
+      }
+      expect(new Headers(options?.headers).get('Authorization')).toBe('Bearer synthetic-access');
+      if (url.pathname.endsWith('/dataRange')) return Response.json({
+        egvs: { start: { systemTime: '2026-10-01T00:00:00' }, end: { systemTime: '2026-10-02T12:00:00' } },
+      });
+      expect(url.pathname).toBe('/v3/users/self/egvs');
+      return Response.json({ userId: 'synthetic-g7', records: [
+        { systemTime: '2026-10-02T08:00:00Z', value: 95, unit: 'mg/dL', rateUnit: 'mg/dL/min', trendRate: 0, trend: 'flat' },
+        { systemTime: '2026-10-02T08:05:00Z', value: 39, unit: 'mg/dL', status: 'low' },
+      ] });
+    };
+    const dexcom = createDexcom(connection.db, { region: 'sandbox', id: 'synthetic', secret: 'synthetic', encryptionKey: '7'.repeat(64) }, transport);
+    const start = new URL(dexcom.authorize('test-state'));
+    expect(start.searchParams.get('scope')).toBe('offline_access');
+    await dexcom.complete('synthetic-code');
+    const [stored] = await connection.db.select().from(dexcomConnections);
+    expect(stored?.credential).not.toContain('synthetic');
+    expect(await dexcom.sync()).toEqual({ connected: true, inserted: 1 });
+    expect(await dexcom.sync(7)).toEqual({ connected: true, inserted: 0 });
+    const query = { start: '2026-10-02', end: '2026-10-02', include_points: true };
+    const personal = glucoseTools.get_glucose.outputSchema.parse(await callGlucoseTool(connection.db, 'get_glucose', query));
+    const sandbox = glucoseTools.get_glucose.outputSchema.parse(await callGlucoseTool(connection.db, 'get_glucose', { ...query, dataset: 'sandbox' }));
+    expect(personal.points).toEqual([]);
+    expect(sandbox.points).toEqual([{ ts: '2026-10-02T08:00:00.000Z', value: 5.3, source: 'dexcom_sandbox', trend: 'flat' }]);
+  });
+
   it('undoes the latest correction or log while retaining audit history', async () => {
     const diary = createDiary(connection.db, () => new Date());
     const initial = { idempotency_key: 'initial', entries: [freeEntry()] };

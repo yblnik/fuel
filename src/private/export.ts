@@ -1,4 +1,4 @@
-import { asc } from 'drizzle-orm';
+import { asc, ne } from 'drizzle-orm';
 import type { Database } from '../db/connect.js';
 import * as schema from '../db/schema.js';
 
@@ -20,6 +20,8 @@ async function snapshot(db: Database) {
     workout_sessions: await tx.select().from(schema.workoutSessions),
     set_logs: await tx.select().from(schema.setLogs),
     body_notes: await tx.select().from(schema.bodyNotes),
+    glucose_readings: await tx.select().from(schema.glucoseReadings).where(ne(schema.glucoseReadings.source, 'dexcom_sandbox'))
+      .orderBy(asc(schema.glucoseReadings.ts)),
     rotation: await tx.select().from(schema.rotationState),
     event_history: await tx.select({
       id: schema.events.id, tool: schema.events.tool, time: schema.events.created_at,

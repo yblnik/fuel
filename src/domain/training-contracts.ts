@@ -30,7 +30,8 @@ const loggedSet = z.strictObject({
 
 export const logWorkoutInput = z.strictObject({
   idempotency_key: z.string().trim().min(1).max(200), session_id: id.optional(), template_id: id,
-  date: z.iso.date(), status: z.enum(workoutStatuses), notes: note.nullish(), sets: z.array(loggedSet).max(200).default([]),
+  date: z.iso.date(), started_at: z.iso.datetime({ offset: true }).nullish(),
+  status: z.enum(workoutStatuses), notes: note.nullish(), sets: z.array(loggedSet).max(200).default([]),
 }).refine((input) => (input.status === 'done' || !input.sets.length)
   && new Set(input.sets.map(({ exercise_id, set_no }) => `${exercise_id}:${set_no}`)).size === input.sets.length,
 { message: 'Log a single result per set on a completed workout.' });

@@ -36,6 +36,13 @@
       "when": 1795025435318,
       "tag": "0004_undo_food_changes",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1795026054040,
+      "tag": "0005_glucose_and_dexcom",
+      "breakpoints": true
     }
   ]
 }

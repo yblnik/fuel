@@ -95,6 +95,20 @@ nav { position: fixed; bottom: 0; inset-inline: 0; background: #fff; border-top:
 .nav-inner { display: grid; grid-template-columns: repeat(3,1fr); gap: 7px; }
 .nav-inner button { color: #244236; background: #fff; border-color: transparent; }
 .nav-inner button[aria-current] { background: #e3edd9; border-color: #d7e1d3; }
+.glucose > p { margin-top: 6px; }
+.glucose .actions, .glucose .editor, .glucose .meal-response { margin-top: 9px; }
+.glucose h3 { font-size: 1rem; margin: 0; }
+.chart { margin-top: 9px; }
+.chart svg { display: block; width: 100%; height: auto; font-size: 10px; fill: #425a4b; }
+.chart-grid { fill: none; stroke: #dde7dc; }
+.chart-trace { fill: none; stroke: #315a44; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.chart-sample { fill: #315a44; }
+.chart-marker { fill: none; stroke: #987114; stroke-width: 1.5; stroke-dasharray: 3 4; }
+.chart-unit { font-size: 8px; }
+.meal-response { background: #eef2e9; border-radius: 10px; padding: 11px; }
+.meal-response dl { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 9px; font-size: .93rem; }
+.meal-response dd { margin: 0; font-weight: bold; }
+.glucose .danger { color: #752f27; }
 @media (min-width: 560px) {
   .panel, .totals { padding: 20px; }
   .totals-grid div { padding: 13px; }

@@ -1,6 +1,6 @@
 # Fuel
 
-Fuel is a personal food and training service that keeps the food diary, catalog, recipes, meal plans, grocery lists, and shared preferences in PostgreSQL. The current assistant integrations use a separate fictional diary. See the [connector guide](docs/connect-assistants.md).
+Fuel is a personal food and training service backed by PostgreSQL. Use the [private diary](https://resalecommunity.store/fuel-private/) to log food, move meal plans, record workouts and review glucose history. See [private diary and operations](docs/private-diary.md) for owner access, import and backup procedures. The original [connector guide](docs/connect-assistants.md) covers the separate fictional diary.
 
 ## Local development
 
@@ -28,10 +28,10 @@ pnpm start
 
 ## Diary rules
 
-- Each entry stores a snapshot of its kcal, protein, carbs, and fat. Day and slot totals use current `eaten` and `partially_eaten` entries and include min, max, and midpoint for every nutrient.
+- Each entry stores a snapshot of its kcal, protein, carbs, and fat. Day and slot totals use current `eaten` and `partially_eaten` entries. A missing nutrient is unknown. A known subtotal is shown when other entries have values.
 - The same `log_food` idempotency key and payload return the original entry IDs across clients. A different key can create another entry. A near-match warning identifies a same-day item within 10% of the previous weight.
 - Corrections create a new row that supersedes the previous row. Resolving a pending entry as partial takes the fraction of that pending amount actually eaten.
-- Catalog weights use the catalog item's stated basis. A cooked recipe weight requires a measured cooked yield. A fraction of the entire recipe can be logged without a yield. A fraction of a catalog food uses its supplied reference grams or the catalog's unit weight.
+- Catalog weights use the catalog item's stated basis. For automatic recipe nutrition, use a fraction of the batch or supply a measured cooked yield and the portion weight. An explicit macro estimate can be logged for a portion with an unknown yield.
 - Diary dates use Europe/Kyiv. The optional `eaten_at` preserves a known meal time.
 
 ## ResaleCommunity VPS

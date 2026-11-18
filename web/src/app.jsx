@@ -1,12 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './style.css';
+import { GlucosePanel, glucoseLabels } from './glucose.jsx';
 
 const base = '/fuel-private';
 const timeZone = 'Europe/Kyiv';
 const nutrients = ['carbs', 'protein', 'fat', 'kcal'];
 const slots = ['breakfast','school_1','school_2','lunch','snack','dinner','dessert','other'];
 const labels = {
+  ...glucoseLabels,
   diary:['Diary','Щоденник'], plan:['Plan','План'], gym:['Gym','Зал'], today:['Today','Сьогодні'],
   date:['Date','Дата'], prev:['Previous day','Попередній день'], next:['Next day','Наступний день'],
   add:['Log food','Записати їжу'], addPlan:['Plan a meal','Запланувати прийом їжі'],
@@ -192,6 +194,7 @@ function Diary(props) {
         <span>{t(key)}</span><strong>{macro(day.totals[key],lang,t(key==='kcal'?'kcalUnit':'gram'))}</strong>
         {!!day.totals[key]?.known_subtotal && <small>{t('subtotal')} {macro(day.totals[key].known_subtotal,lang)}</small>}
       </div>)}</div></section>
+      <GlucosePanel {...props} day={day} useRead={useRead} timestamp={timestamp} />
       {!!pending.length && <aside className="panel"><strong>{t('pendingReview')}</strong><div className="actions">
         {pending.map(key=><button className="secondary" key={key} onClick={()=>setDate(key)}>{dateText(key,lang)}</button>)}
       </div></aside>}
@@ -248,16 +251,17 @@ function Plan(props) {
 function Workout({template,date,t,write}) {
   const [sets,setSets] = useState({});
   const [notes,note] = useState('');
+  const [started,setStarted] = useState('');
   const retry = useRef(null);
   const update = (exercise_id,set_no,key,field,value) => setSets(old=>({
     ...old,[key]:{...old[key],exercise_id,set_no,[field]:value==='' ? null : Number(value)},
   }));
   function submit(status) {
-    const payload = {date,status,notes:notes||null,template_id:template.id,
+    const payload = {date,status,notes:notes||null,template_id:template.id,started_at:status==='done' ? timestamp(date,started) : null,
       sets:status==='done' ? Object.values(sets).filter(row=>row.reps!=null || row.seconds!=null) : []};
     const signature = JSON.stringify(payload);
     if (signature!==retry.current?.signature) retry.current={signature,key:crypto.randomUUID()};
-    write('log_workout',{...payload,idempotency_key:retry.current.key},()=>{setSets({});note('');});
+    write('log_workout',{...payload,idempotency_key:retry.current.key},()=>{setSets({});note('');setStarted('');});
   }
   return <form onSubmit={e=>{e.preventDefault();submit('done');}}>
     <div className="panel between"><h2>{t('workout')} {template.code}</h2><span className="muted">{t('version')} {template.version}</span></div>
@@ -284,7 +288,9 @@ function Workout({template,date,t,write}) {
         })}
       </details>;
     })}
-    <div className="panel editor"><label>{t('note')}<textarea value={notes} maxLength="4000" onChange={e=>note(e.target.value)} /></label>
+    <div className="panel editor">
+      <label>{t('workoutStart')}<input type="time" value={started} onChange={e=>setStarted(e.target.value)} /></label>
+      <label>{t('note')}<textarea value={notes} maxLength="4000" onChange={e=>note(e.target.value)} /></label>
       <div className="actions"><button>{t('finish')}</button><button type="button" className="secondary" onClick={()=>submit('skipped')}>{t('skip')}</button></div></div>
   </form>;
 }

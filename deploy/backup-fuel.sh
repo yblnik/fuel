@@ -8,7 +8,8 @@ temporary=$(mktemp --tmpdir="$directory" .backup.XXXXXXXX)
 trap 'rm -f -- "$temporary"' EXIT
 
 runuser -u fuel -- pg_dump --dbname=fuel --host=/var/run/postgresql --format=custom --no-owner --no-privileges \
-  --exclude-table-data=public.owner_sessions --exclude-table-data='public.test_oauth_*' > "$temporary"
+  --exclude-table-data=public.owner_sessions --exclude-table-data='public.test_oauth_*' \
+  --exclude-table-data=public.dexcom_connections > "$temporary"
 pg_restore --list "$temporary" > /dev/null
 test -s "$temporary"
 mv -T -- "$temporary" "$directory/fuel-$stamp.dump"

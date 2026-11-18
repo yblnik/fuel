@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { boolean, check, date, index, integer, jsonb, numeric, pgEnum, pgTable, text, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { boolean, check, date, index, integer, jsonb, numeric, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { auditFields } from '../db/audit-fields.js';
 
 export const equipmentNames = ['machine', 'cable', 'dumbbell', 'barbell', 'bodyweight'] as const;
@@ -30,6 +30,7 @@ export const rotationState = pgTable('rotation_state', {
 
 export const workoutSessions = pgTable('workout_sessions', {
   ...auditFields(), date: date().notNull(), template_id: uuid().notNull().references(() => workoutTemplates.id), status: workoutStatus().notNull(), notes: text(),
+  started_at: timestamp({ withTimezone: true }),
 }, (table) => [index('workout_session_date').on(table.date)]);
 
 export const setLogs = pgTable('set_logs', {

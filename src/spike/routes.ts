@@ -15,6 +15,8 @@ import { callFoodTool, diaryInstructions, testInstructions } from './food-tools.
 import { callTrainingTool, privateCatalog, privateTools } from '../private/training-tools.js';
 import type { PrivateTool, TrainingTool } from '../private/training-tools.js';
 import type { Client } from '../domain/model.js';
+import { callGlucoseTool, glucoseTools } from '../glucose/tools.js';
+import type { GlucoseTool } from '../glucose/tools.js';
 
 export type SpikeConfig = { db: Database; claudeHash: string; chatgptHash: string; approvalUrl?: string };
 
@@ -62,7 +64,7 @@ export function createSpikeRoutes({ db, claudeHash, chatgptHash, approvalUrl }: 
   return app;
 }
 
-export function attachFoodRoutes(app: Hono, db: Database, sandbox: boolean) {
+export function attachFoodRoutes(app: Hono, db: Database, sandbox: boolean, acceptsAction?: (header: string | undefined) => boolean) {
   const fuel = createFuel(db);
   const activeTools = sandbox ? spikeTools : privateTools;
   const schemas = (name: PrivateTool) => sandbox ? spikeTools[name as SpikeTool] : privateTools[name];
@@ -74,7 +76,8 @@ export function attachFoodRoutes(app: Hono, db: Database, sandbox: boolean) {
       return privateTools.get_context.outputSchema.parse(JSON.parse(JSON.stringify({ ...context, next_workout, instructions: diaryInstructions })));
     }
     if (Object.hasOwn(spikeTools, name)) return callFoodTool(fuel, client, name as SpikeTool, args, sandbox);
-    const result = await callTrainingTool(db, client, name as TrainingTool, args);
+    const result = await (Object.hasOwn(glucoseTools, name) ? callGlucoseTool(db, name as GlucoseTool, args)
+      : callTrainingTool(db, client, name as TrainingTool, args));
     return schemas(name).outputSchema.parse(JSON.parse(JSON.stringify(result)));
   }
   app.use('*', bodyLimit({ maxSize: 65_536 }));
@@ -107,7 +110,8 @@ export function attachFoodRoutes(app: Hono, db: Database, sandbox: boolean) {
     const name = context.req.param('tool');
     if (!Object.hasOwn(activeTools, name)) return context.json({ error: 'Tool not found' }, 404);
     try {
-      const client = sandbox ? 'chatgpt-gpt' : context.req.header('Authorization') ? 'claude' : 'pwa';
+      const header = context.req.header('Authorization');
+      const client = sandbox || acceptsAction?.(header) ? 'chatgpt-gpt' : header ? 'claude' : 'pwa';
       return context.json(await call(name as PrivateTool, client, await context.req.json()));
     } catch (error) {
       if (error instanceof SyntaxError) return context.json({ error: 'Send a valid JSON object.' }, 400);

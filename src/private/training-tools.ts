@@ -4,6 +4,7 @@ import type { Client } from '../domain/model.js';
 import { createCatalog } from '../domain/catalog.js';
 import { searchFoodsInput } from '../domain/contracts.js';
 import { createDiary, undoInput } from '../domain/diary.js';
+import { glucoseTools } from '../glucose/tools.js';
 import { bodyNoteInput, logWorkoutInput, templateExercise, updateTemplateInput, upsertExerciseInput } from '../domain/training-contracts.js';
 import { createTraining } from '../domain/training.js';
 import { equipmentNames, workoutCodes, workoutStatuses } from '../domain/training-schema.js';
@@ -44,7 +45,7 @@ const trainingTools = {
   log_workout: {
     description: 'Log or resolve a workout and its sets. Reuse the same key when retrying. The latest completed workout advances the A/B rotation.',
     inputSchema: logWorkoutInput, outputSchema: z.object({ replayed: z.boolean(), session: z.object({ ...identifiers, date: z.iso.date(),
-      template_id: z.uuid(), status: z.enum(workoutStatuses), notes: z.string().nullable(),
+      template_id: z.uuid(), status: z.enum(workoutStatuses), notes: z.string().nullable(), started_at: z.string().nullable(),
     }) }), annotations: { ...write, idempotentHint: true },
   },
   body_note: {
@@ -56,6 +57,7 @@ const trainingTools = {
 export const privateTools = {
   ...spikeTools,
   ...trainingTools,
+  ...glucoseTools,
   log_food: { ...spikeTools.log_food, description: 'Log food entries with the amount actually eaten. Use a catalog food, a recipe, or free text. Reuse the same idempotency key when retrying.' },
   set_preference: { ...spikeTools.set_preference, description: 'Save a JSON preference under a key. Call get_context to read preferences.' },
   get_context: { ...spikeTools.get_context, outputSchema: spikeTools.get_context.outputSchema.extend({ next_workout: nextWorkout }) },

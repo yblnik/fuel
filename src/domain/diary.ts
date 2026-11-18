@@ -17,7 +17,7 @@ import type { Client, DuplicateWarning } from './model.js';
 const successors = alias(foodEntries, 'successors');
 type Entry = ReturnType<typeof presentEntry> & { display_name?: string };
 
-function activeEntries(db: Database | Transaction) {
+export function activeEntries(db: Database | Transaction) {
   return and(eq(foodEntries.voided, false), notExists(db.select({ id: successors.id }).from(successors)
     .where(and(eq(successors.supersedes_id, foodEntries.id), eq(successors.voided, false)))));
 }

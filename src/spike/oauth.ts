@@ -171,7 +171,7 @@ export function createOAuth(db: Database, base: string, scope: string, approval:
       if (!id.success || !getCookie(c, `fuel_oauth_${id.data}`)) return c.text('Start again from Claude Connectors.', 400);
       c.header('Referrer-Policy', 'strict-origin');
       c.header('Content-Security-Policy', "default-src 'none'; form-action 'self' https://claude.ai; frame-ancestors 'none'; base-uri 'none'");
-      return c.html(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Allow Claude</title><main><h1>Allow Claude</h1><p>Claude will be able to read and write your private Fuel diary.</p><form method="post" action="${pathname}/consent"><input type="hidden" name="request" value="${id.data}"><label>Fuel access key <input type="password" name="key" required autocomplete="current-password"></label> <button>Allow Claude</button></form></main></html>`);
+      return c.html(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Allow Claude</title><main><h1>Allow Claude</h1><p>Claude will be able to read and write your Fuel diary and read any glucose data you add. Data returned by Fuel tools is sent to Claude.</p><form method="post" action="${pathname}/consent"><input type="hidden" name="request" value="${id.data}"><label>Fuel access key <input type="password" name="key" required autocomplete="current-password"></label> <button>Allow Claude</button></form></main></html>`);
     });
     routes.post('/consent', async (c) => {
       if (c.req.header('Origin') !== origin) return c.text('Start again from Claude Connectors.', 403);

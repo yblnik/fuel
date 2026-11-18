@@ -69,7 +69,11 @@ export function createTraining(db: Database, clock: () => Date) {
 
     async logWorkout(client: Client, payload: unknown) {
       const input = logWorkoutInput.parse(payload);
-      const { idempotency_key, session_id, sets, ...details } = input;
+      const { idempotency_key, session_id, sets, started_at, ...details } = input;
+      const times = started_at === undefined ? {} : { started_at: started_at ? new Date(started_at) : null };
+      if (times.started_at && kyivDate(times.started_at) !== details.date) {
+        throw new DomainError('invalid_input', 'The workout start time must be on its Kyiv diary date.');
+      }
       const request_hash = createHash('sha256').update(JSON.stringify(input)).digest('hex');
       return db.transaction(async (tx) => {
         await tx.execute(sql`select pg_advisory_xact_lock(5, 4)`);
@@ -88,10 +92,10 @@ export function createTraining(db: Database, clock: () => Date) {
           throw new DomainError('invalid_input', 'Use an exercise and measurement from this template version.');
         }
         const [session] = session_id
-          ? await tx.update(workoutSessions).set({ ...details, notes: details.notes ?? null, updated_at: sql`now()` }).where(and(
+          ? await tx.update(workoutSessions).set({ ...details, ...times, notes: details.notes ?? null, updated_at: sql`now()` }).where(and(
             eq(workoutSessions.id, session_id), eq(workoutSessions.template_id, template.id), eq(workoutSessions.status, 'planned'),
           )).returning()
-          : await tx.insert(workoutSessions).values({ ...details, created_by_client: client }).returning();
+          : await tx.insert(workoutSessions).values({ ...details, ...times, created_by_client: client }).returning();
         if (!session) throw new DomainError('conflict', 'Only a planned workout with this template version can be resolved.');
         const records = sets.length ? await tx.insert(setLogs).values(sets.map((set) => ({ ...set, session_id: session.id, created_by_client: client }))).returning({ id: setLogs.id }) : [];
         if (session.status === 'done') {
