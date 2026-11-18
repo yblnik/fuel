@@ -1,0 +1,118 @@
+import { sql } from 'drizzle-orm';
+import {
+  boolean, check, date, foreignKey, index, integer, jsonb, numeric, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid,
+} from 'drizzle-orm/pg-core';
+import { bases, clients, confidences, foodSources, slots, statuses } from '../domain/model.js';
+import type { DuplicateWarning, RecipeIngredient } from '../domain/model.js';
+
+export const client = pgEnum('client', clients);
+export const basis = pgEnum('weight_basis', bases);
+export const source = pgEnum('food_source', foodSources);
+export const slot = pgEnum('meal_slot', slots);
+export const confidence = pgEnum('food_confidence', confidences);
+export const status = pgEnum('food_entry_status', statuses);
+
+function auditFields() {
+  return {
+    id: uuid().defaultRandom().primaryKey(),
+    created_at: timestamp({ withTimezone: true }).defaultNow().notNull(),
+    updated_at: timestamp({ withTimezone: true }).defaultNow().notNull(),
+    created_by_client: client().notNull(),
+  };
+}
+
+export const foods = pgTable('foods', {
+  ...auditFields(),
+  name: text().notNull(),
+  brand: text(),
+  store: text(),
+  basis: basis().notNull(),
+  kcal: numeric({ mode: 'number' }).notNull(),
+  protein: numeric({ mode: 'number' }).notNull(),
+  carbs: numeric({ mode: 'number' }).notNull(),
+  fat: numeric({ mode: 'number' }).notNull(),
+  unit_name: text(),
+  unit_grams: numeric({ mode: 'number' }),
+  source: source().notNull(),
+  label_confirmed: boolean().default(false).notNull(),
+  notes: text(),
+  aliases: text().array().default(sql`'{}'`).notNull(),
+}, (table) => [
+  check('food_macros_nonnegative', sql`${table.kcal} >= 0 and ${table.protein} >= 0 and ${table.carbs} >= 0 and ${table.fat} >= 0`),
+  check('food_unit_complete', sql`(${table.unit_name} is null) = (${table.unit_grams} is null) and ${table.unit_grams} > 0`),
+  check('food_label_source', sql`not ${table.label_confirmed} or ${table.source} = 'label'`),
+]);
+
+export const recipes = pgTable('recipes', {
+  ...auditFields(),
+  name: text().notNull(),
+  ingredients: jsonb().$type<RecipeIngredient[]>().notNull(),
+  cooked_yield_g: numeric({ mode: 'number' }),
+  method: text(),
+  notes: text(),
+  version: integer().default(1).notNull(),
+}, (table) => [
+  check('recipe_positive_yield', sql`${table.cooked_yield_g} > 0`),
+  check('recipe_positive_version', sql`${table.version} > 0`),
+]);
+
+export const foodEntries = pgTable('food_entries', {
+  ...auditFields(),
+  date: date().notNull(),
+  eaten_at: timestamp({ withTimezone: true }),
+  slot: slot().notNull(),
+  food_id: uuid().references(() => foods.id),
+  recipe_id: uuid().references(() => recipes.id),
+  free_text: text(),
+  grams: numeric({ mode: 'number' }),
+  portion_fraction: numeric({ mode: 'number' }),
+  portion_grams: numeric({ mode: 'number' }),
+  effective_grams: numeric({ mode: 'number' }),
+  basis: basis(),
+  kcal_min: numeric({ mode: 'number' }).notNull(),
+  kcal_max: numeric({ mode: 'number' }).notNull(),
+  protein_min: numeric({ mode: 'number' }).notNull(),
+  protein_max: numeric({ mode: 'number' }).notNull(),
+  carbs_min: numeric({ mode: 'number' }).notNull(),
+  carbs_max: numeric({ mode: 'number' }).notNull(),
+  fat_min: numeric({ mode: 'number' }).notNull(),
+  fat_max: numeric({ mode: 'number' }).notNull(),
+  macros_overridden: boolean().default(false).notNull(),
+  confidence: confidence().notNull(),
+  status: status().notNull(),
+  supersedes_id: uuid(),
+  note: text(),
+}, (table) => [
+  index('food_entries_date_idx').on(table.date),
+  uniqueIndex('food_entries_one_successor').on(table.supersedes_id),
+  foreignKey({ columns: [table.supersedes_id], foreignColumns: [table.id] }),
+  check('food_entry_no_self_correction', sql`${table.supersedes_id} <> ${table.id}`),
+  check('food_entry_subject', sql`num_nonnulls(${table.food_id}, ${table.recipe_id}, ${table.free_text}) = 1`),
+  check('food_entry_amount', sql`num_nonnulls(${table.grams}, ${table.portion_fraction}) = 1
+    and (${table.portion_grams} is null or ${table.portion_fraction} is not null)
+    and ${table.grams} > 0 and ${table.portion_fraction} > 0 and ${table.portion_fraction} <= 1
+    and ${table.portion_grams} > 0 and ${table.effective_grams} > 0`),
+  check('food_entry_macro_ranges', sql`
+    0 <= ${table.kcal_min} and ${table.kcal_min} <= ${table.kcal_max}
+    and 0 <= ${table.protein_min} and ${table.protein_min} <= ${table.protein_max}
+    and 0 <= ${table.carbs_min} and ${table.carbs_min} <= ${table.carbs_max}
+    and 0 <= ${table.fat_min} and ${table.fat_min} <= ${table.fat_max}`),
+]);
+
+export const profileKv = pgTable('profile_kv', {
+  ...auditFields(),
+  key: text().notNull().unique(),
+  value: jsonb().$type<unknown>().notNull(),
+});
+
+export const events = pgTable('events', {
+  ...auditFields(),
+  tool: text().notNull(),
+  input: jsonb().$type<unknown>().notNull(),
+  result_ids: uuid().array().notNull(),
+  idempotency_key: text(),
+  request_hash: text(),
+  duplicate_warnings: jsonb().$type<DuplicateWarning[]>(),
+}, (table) => [
+  uniqueIndex('events_tool_idempotency_key').on(table.tool, table.idempotency_key),
+]);

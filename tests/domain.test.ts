@@ -1,0 +1,225 @@
+import { randomUUID } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { sql } from 'drizzle-orm';
+import { migrate } from 'drizzle-orm/node-postgres/migrator';
+import EmbeddedPostgres from 'embedded-postgres';
+import getPort from 'get-port';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { createApp } from '../src/app.js';
+import { connect } from '../src/db/connect.js';
+import { events, foodEntries } from '../src/db/schema.js';
+import type { FoodEntryInput } from '../src/domain/contracts.js';
+import { createFuel } from '../src/domain/fuel.js';
+
+const date = '2026-11-18';
+const nutrition = { kcal: 250, protein: 10, carbs: 40, fat: 5 };
+const estimate = {
+  kcal: { min: 100, max: 180 },
+  protein: { min: 5, max: 9 },
+  carbs: { min: 10, max: 20 },
+  fat: { min: 2, max: 6 },
+};
+
+let directory: string;
+let postgres: EmbeddedPostgres;
+let started = false;
+let connection: ReturnType<typeof connect>;
+let fuel: ReturnType<typeof createFuel>;
+
+beforeAll(async () => {
+  directory = await mkdtemp(join(tmpdir(), 'fuel-test-'));
+  const port = await getPort();
+  const password = randomUUID();
+  postgres = new EmbeddedPostgres({
+    databaseDir: join(directory, 'data'),
+    port,
+    user: 'fuel',
+    password,
+    authMethod: 'scram-sha-256',
+    postgresFlags: ['-h', '127.0.0.1'],
+    onLog: () => {},
+  });
+  await postgres.initialise();
+  await postgres.start();
+  started = true;
+  connection = connect(`postgresql://fuel:${password}@127.0.0.1:${port}/postgres`);
+  await migrate(connection.db, { migrationsFolder: './drizzle' });
+  fuel = createFuel(connection.db, () => new Date('2026-11-17T22:10:00Z'));
+}, 75_000);
+
+afterAll(async () => {
+  await connection?.close();
+  try {
+    if (started) await postgres.stop();
+  } finally {
+    if (directory) await rm(directory, { recursive: true, force: true, maxRetries: 4 });
+  }
+}, 20_000);
+
+beforeEach(async () => {
+  await connection.db.execute(sql`truncate events, food_entries, recipes, foods, profile_kv`);
+});
+
+function freeEntry(changes: Partial<FoodEntryInput> = {}): FoodEntryInput {
+  return {
+    date, slot: 'lunch', free_text: 'Test meal', grams: 100, macros: estimate,
+    status: 'eaten', confidence: 'photo_estimate', ...changes,
+  };
+}
+
+async function bread() {
+  return fuel.upsertFood('pwa', {
+    name: 'Хліб', basis: 'as_sold', macros_per_100g: nutrition, source: 'label', label_confirmed: true,
+    aliases: ['Bread'], unit_name: 'slice', unit_grams: 20,
+  });
+}
+
+describe('food diary on PostgreSQL', () => {
+  it('calculates labeled macros for grams and fractions of a package', async () => {
+    const food = await bread();
+    const { entries } = await fuel.logFood('claude', {
+      idempotency_key: 'lunch', entries: [
+        { date, slot: 'lunch', food_id: food.id, grams: 31, status: 'eaten', confidence: 'label_weighed' },
+        {
+          date, slot: 'lunch', food_id: food.id, portion_fraction: 0.8, portion_grams: 210,
+          status: 'eaten', confidence: 'label_estimated_portion',
+        },
+        {
+          date, slot: 'snack', food_id: food.id, portion_fraction: 0.5,
+          status: 'eaten', confidence: 'label_estimated_portion',
+        },
+      ],
+    });
+    expect(entries.map((entry) => entry.effective_grams)).toEqual([31, 168, 10]);
+    expect(entries.map((entry) => entry.macros.carbs.min)).toEqual([12.4, 67.2, 4]);
+    expect(entries[0]?.macros.kcal).toEqual({ min: 77.5, max: 77.5 });
+    const day = await fuel.getDay({});
+    expect(day.date).toBe(date);
+    expect(day.totals.carbs).toEqual({ min: 83.6, max: 83.6, midpoint: 83.6 });
+    expect(day.slots.find((slot) => slot.slot === 'lunch')?.totals.carbs.midpoint).toBe(79.6);
+    expect(day.slots.find((slot) => slot.slot === 'snack')?.entries[0]?.macros.carbs.min).toBe(4);
+  });
+
+  it('only totals active eaten and partially eaten rows, with ranges and midpoints', async () => {
+    await fuel.logFood('claude', {
+      idempotency_key: 'all-statuses',
+      entries: [
+        freeEntry(), freeEntry({ status: 'planned' }), freeEntry({ status: 'pending' }),
+        freeEntry({ status: 'skipped' }), freeEntry({ status: 'partially_eaten', slot: 'dinner' }),
+      ],
+    });
+    const day = await fuel.getDay({ date });
+    expect(day.slots.flatMap(({ entries }) => entries)).toHaveLength(5);
+    expect(day.totals.kcal).toEqual({ min: 200, max: 360, midpoint: 280 });
+    expect(day.totals.carbs).toEqual({ min: 20, max: 40, midpoint: 30 });
+    expect(day.slots.find((slot) => slot.slot === 'dinner')?.totals.carbs).toEqual({ min: 10, max: 20, midpoint: 15 });
+    const range = await fuel.getRange({ start: '2026-11-17', end: date });
+    expect(range.days.map((day) => day.date)).toEqual(['2026-11-17', date]);
+    expect(range.days[0]?.totals.carbs.midpoint).toBe(0);
+    expect(range.totals).toEqual(day.totals);
+  });
+
+  it('keeps the correction chain, including when a correction moves to a different day', async () => {
+    const { entries: [original] } = await fuel.logFood('claude', { idempotency_key: 'bread', entries: [freeEntry()] });
+    const first = await fuel.correctEntry('chatgpt', { entry_id: original!.id, changes: { grams: 50 } });
+    const second = await fuel.correctEntry('pwa', {
+      entry_id: first.id, changes: { date: '2026-11-19', grams: 25 },
+    });
+    expect(first.supersedes_id).toBe(original!.id);
+    expect(second.supersedes_id).toBe(first.id);
+    expect(second.macros.carbs).toEqual({ min: 2.5, max: 5 });
+    expect((await fuel.getDay({ date })).totals.kcal.midpoint).toBe(0);
+    expect((await fuel.getDay({ date: second.date })).totals.carbs.midpoint).toBe(3.75);
+    expect(await connection.db.select().from(foodEntries)).toHaveLength(3);
+    await expect(fuel.correctEntry('pwa', { entry_id: original!.id, changes: { grams: 25 } })).rejects.toMatchObject({ code: 'conflict' });
+  });
+
+  it('progresses pending rows to eaten, skipped, or the fraction actually eaten', async () => {
+    const { entries: [first, second, third] } = await fuel.logFood('claude', {
+      idempotency_key: 'pending', entries: [
+        freeEntry({ status: 'pending' }), freeEntry({ status: 'pending' }),
+        freeEntry({ status: 'pending', grams: null, portion_fraction: 0.8, portion_grams: 210 }),
+      ],
+    });
+    expect((await fuel.getDay({ date })).totals.carbs.midpoint).toBe(0);
+    await fuel.setEntryStatus('pwa', { entry_id: first!.id, status: 'eaten' });
+    await fuel.setEntryStatus('pwa', { entry_id: second!.id, status: 'skipped' });
+    const partial = await fuel.setEntryStatus('pwa', { entry_id: third!.id, status: 'partially_eaten', portion_fraction: 0.5 });
+    expect(partial.effective_grams).toBe(84);
+    expect(partial.macros.carbs).toEqual({ min: 5, max: 10 });
+    expect((await fuel.getDay({ date })).totals.carbs).toEqual({ min: 15, max: 30, midpoint: 22.5 });
+  });
+
+  it('computes recipes from ingredients and requires an explicit cooked yield for grams', async () => {
+    const raw = await fuel.upsertFood('import', { name: 'Test grain', basis: 'dry', source: 'estimate', macros_per_100g: nutrition });
+    const base = { name: 'Grain bowl', ingredients: [{ food_id: raw.id, grams: 100, basis: 'dry' }] } as const;
+    await expect(fuel.upsertRecipe('pwa', {
+      ...base, ingredients: [{ ...base.ingredients[0], basis: 'cooked' }],
+    })).rejects.toMatchObject({ code: 'invalid_input' });
+    const recipe = await fuel.upsertRecipe('pwa', { ...base, ingredients: [...base.ingredients] });
+    expect((await fuel.getRecipe({ recipe_id: recipe.id })).macros_per_batch).toEqual(nutrition);
+    const meal = { date, recipe_id: recipe.id, slot: 'lunch', status: 'eaten', confidence: 'label_weighed' } as const;
+    await expect(fuel.logFood('pwa', { idempotency_key: 'grams', entries: [{ ...meal, grams: 50 }] })).rejects.toMatchObject({ code: 'invalid_input' });
+    const fraction = await fuel.logFood('pwa', { idempotency_key: 'half', entries: [{ ...meal, portion_fraction: 0.5 }] });
+    expect(fraction.entries[0]?.macros.carbs.min).toBe(20);
+    const withYield = await fuel.upsertRecipe('pwa', { ...base, ingredients: [...base.ingredients], id: recipe.id, cooked_yield_g: 250 });
+    expect(withYield.version).toBe(2);
+    const grams = await fuel.logFood('pwa', { idempotency_key: 'grams', entries: [{ ...meal, grams: 50, basis: 'cooked' }] });
+    expect(grams.entries[0]?.macros.carbs.min).toBe(8);
+    await expect(fuel.logFood('pwa', { idempotency_key: 'raw', entries: [{ ...meal, grams: 50, basis: 'raw' }] })).rejects.toMatchObject({ code: 'invalid_input' });
+  });
+
+  it('rejects a mismatched catalog basis and rolls back the entire batch', async () => {
+    const food = await bread();
+    const bad = {
+      date, slot: 'lunch', food_id: food.id, grams: 100, basis: 'cooked', confidence: 'label_weighed', status: 'eaten',
+    } as const;
+    await expect(fuel.logFood('pwa', { idempotency_key: 'batch', entries: [freeEntry(), bad] })).rejects.toMatchObject({ code: 'invalid_input' });
+    expect(await connection.db.select().from(foodEntries)).toHaveLength(0);
+    expect((await connection.db.select().from(events)).map((event) => event.tool)).toEqual(['upsert_food']);
+    await expect(fuel.logFood('pwa', { idempotency_key: 'batch', entries: [freeEntry()] })).resolves.toMatchObject({ replayed: false });
+  });
+
+  it('deduplicates concurrent retries across clients and rejects conflicting reuse of a key', async () => {
+    const input = { idempotency_key: 'shared-meal-key', entries: [freeEntry()] };
+    const [a, b] = await Promise.all([fuel.logFood('claude', input), fuel.logFood('chatgpt', input)]);
+    expect([a.replayed, b.replayed].sort()).toEqual([false, true]);
+    expect(a.entries[0]?.id).toBe(b.entries[0]?.id);
+    expect(await connection.db.select().from(events)).toHaveLength(1);
+    await expect(fuel.logFood('chatgpt', { ...input, entries: [freeEntry({ grams: 120 })] })).rejects.toMatchObject({ code: 'conflict' });
+    expect((await fuel.getDay({ date })).totals.carbs.midpoint).toBe(15);
+  });
+
+  it('keeps one correction when two clients try to supersede the same entry', async () => {
+    const { entries: [entry] } = await fuel.logFood('claude', { idempotency_key: 'shared-correction', entries: [freeEntry()] });
+    const responses = await Promise.allSettled([
+      fuel.correctEntry('claude', { entry_id: entry!.id, changes: { grams: 80 } }),
+      fuel.correctEntry('chatgpt', { entry_id: entry!.id, changes: { grams: 70 } }),
+    ]);
+    const rejected = responses.filter((response) => response.status === 'rejected');
+    expect(rejected).toHaveLength(1);
+    expect(rejected[0]?.reason).toMatchObject({ code: 'conflict' });
+    expect(await connection.db.select().from(foodEntries)).toHaveLength(2);
+    expect(await connection.db.select().from(events)).toHaveLength(2);
+  });
+
+  it('warns about a near duplicate across clients with different keys', async () => {
+    const a = await fuel.logFood('claude', { idempotency_key: 'a', entries: [freeEntry()] });
+    const b = await fuel.logFood('chatgpt', { idempotency_key: 'b', entries: [freeEntry({ grams: 109 })] });
+    expect(b.duplicate_warnings).toEqual([{ entry_id: b.entries[0]?.id, similar_entry_id: a.entries[0]?.id }]);
+    const retry = await fuel.logFood('pwa', { idempotency_key: 'b', entries: [freeEntry({ grams: 109 })] });
+    expect(retry.duplicate_warnings).toEqual(b.duplicate_warnings);
+    expect((await fuel.getDay({ date })).totals.carbs.midpoint).toBe(30);
+  });
+
+  it('accepts JSON preferences and reports health with real migrations applied', async () => {
+    await fuel.setPreference('pwa', { key: 'display_unit', value: 'g' });
+    await fuel.setPreference('chatgpt', { key: 'display_unit', value: null });
+    expect(await fuel.getProfile()).toEqual({ display_unit: null });
+    const response = await createApp(connection.db).request('/health');
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ status: 'ok' });
+  });
+});
