@@ -10,6 +10,7 @@ Group=fuel
 WorkingDirectory=/opt/fuel/current
 Environment=NODE_ENV=production
 EnvironmentFile=/etc/fuel/fuel.env
+EnvironmentFile=-/etc/fuel/spike.env
 ExecStartPre=/usr/bin/node dist/db/migrate.js
 ExecStart=/usr/bin/node dist/index.js
 Restart=on-failure

@@ -1,4 +1,7 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { serve } from '@hono/node-server';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -26,6 +29,7 @@ let directory: string;
 let postgres: EmbeddedPostgres;
 let started = false;
 let connection: ReturnType<typeof connect>;
+let spikeConnection: ReturnType<typeof connect>;
 let fuel: ReturnType<typeof createFuel>;
 
 beforeAll(async () => {
@@ -46,11 +50,15 @@ beforeAll(async () => {
   started = true;
   connection = connect(`postgresql://fuel:${password}@127.0.0.1:${port}/postgres`);
   await migrate(connection.db, { migrationsFolder: './drizzle' });
+  await connection.db.execute(sql`create database fuel_spike`);
+  spikeConnection = connect(`postgresql://fuel:${password}@127.0.0.1:${port}/fuel_spike`);
+  await migrate(spikeConnection.db, { migrationsFolder: './drizzle' });
   fuel = createFuel(connection.db, () => new Date('2026-11-17T22:10:00Z'));
 }, 75_000);
 
 afterAll(async () => {
   await connection?.close();
+  await spikeConnection?.close();
   try {
     if (started) await postgres.stop();
   } finally {
@@ -221,5 +229,48 @@ describe('food diary on PostgreSQL', () => {
     const response = await createApp(connection.db).request('/health');
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ status: 'ok' });
+  });
+
+  it('shares dummy entries across the MCP and REST adapters using a separate database', async () => {
+    const claude = randomUUID();
+    const chatgpt = randomUUID();
+    const digest = (token: string) => createHash('sha256').update(token).digest('hex');
+    const app = createApp(connection.db, { db: spikeConnection.db, claudeHash: digest(claude), chatgptHash: digest(chatgpt) });
+    const port = await getPort();
+    const server = await new Promise<ReturnType<typeof serve>>((resolve) => {
+      const listener = serve({ fetch: app.fetch, port, hostname: '127.0.0.1' }, () => resolve(listener));
+    });
+    const base = `http://127.0.0.1:${port}/test`;
+    const mcp = new Client({ name: 'fuel-test', version: '1.0' });
+    const api = (tool: string, args: unknown) => fetch(`${base}/api/${tool}`, {
+      method: 'POST', headers: { Authorization: `Bearer ${chatgpt}`, 'Content-Type': 'application/json' }, body: JSON.stringify(args),
+    });
+    try {
+      expect((await fetch(`${base}/api/tools`)).status).toBe(401);
+      expect((await fetch(`${base}/mcp`, { headers: { Authorization: `Bearer ${chatgpt}` } })).status).toBe(401);
+      await mcp.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {
+        requestInit: { headers: { Authorization: `Bearer ${claude}` } },
+      }));
+      expect((await mcp.listTools()).tools.map(({ name }) => name).sort()).toEqual(['get_context', 'get_day', 'log_food']);
+      expect((await mcp.callTool({ name: 'get_context', arguments: {} })).isError).toBeUndefined();
+      const arguments_ = { idempotency_key: 'connector-demo', entries: [freeEntry({ free_text: 'Test oats' })] };
+      expect((await mcp.callTool({ name: 'log_food', arguments: arguments_ })).structuredContent).toMatchObject({
+        entries: [{ free_text: 'Test oats', created_by_client: 'claude' }],
+      });
+      const read = await api('get_day', { date });
+      expect(read.status).toBe(200);
+      expect(await read.json()).toMatchObject({ totals: { carbs: { midpoint: 15 } } });
+      const retry = await api('log_food', arguments_);
+      expect(await retry.json()).toMatchObject({ replayed: true });
+      const write = await api('log_food', { idempotency_key: 'bridge-demo', entries: [freeEntry({ free_text: 'Test bread' })] });
+      expect(await write.json()).toMatchObject({ entries: [{ created_by_client: 'chatgpt-gpt' }] });
+      expect((await mcp.callTool({ name: 'get_day', arguments: { date } })).structuredContent)
+        .toMatchObject({ totals: { carbs: { midpoint: 30 } } });
+      expect((await api('log_food', { ...arguments_, entries: [freeEntry({ free_text: 'Private sample' })] })).status).toBe(400);
+      expect(await connection.db.select().from(foodEntries)).toHaveLength(0);
+    } finally {
+      await mcp.close();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });
