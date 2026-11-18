@@ -13,15 +13,24 @@ function forNutrients<T>(getValue: (nutrient: Nutrient) => T): Record<Nutrient, 
 }
 
 export function exactMacros(amounts: MacroAmounts, multiplier = 1): MacroRanges {
-  return forNutrients((key) => ({ min: amounts[key] * multiplier, max: amounts[key] * multiplier }));
+  return forNutrients((key) => {
+    const amount = amounts[key];
+    return amount == null ? null : { min: amount * multiplier, max: amount * multiplier };
+  });
 }
 
 export function scaleMacros(ranges: MacroRanges, multiplier: number): MacroRanges {
-  return forNutrients((key) => ({ min: ranges[key].min * multiplier, max: ranges[key].max * multiplier }));
+  return forNutrients((key) => {
+    const range = ranges[key];
+    return range ? { min: range.min * multiplier, max: range.max * multiplier } : null;
+  });
 }
 
 export function addMacros(ingredients: MacroAmounts[]): MacroAmounts {
-  return forNutrients((key) => ingredients.reduce((sum, ingredient) => sum + ingredient[key], 0));
+  return forNutrients((key) => ingredients.reduce<number | null>((sum, ingredient) => {
+    const amount = ingredient[key];
+    return sum == null || amount == null ? null : sum + amount;
+  }, 0));
 }
 
 function roundForDisplay(value: number) {
@@ -30,24 +39,25 @@ function roundForDisplay(value: number) {
 
 export function summarizeMacros(entries: MacroRanges[]) {
   return forNutrients((key) => {
-    const { min, max } = entries.reduce((sum, entry) => ({
-      min: sum.min + entry[key].min,
-      max: sum.max + entry[key].max,
-    }), { min: 0, max: 0 });
-
-    return { min: roundForDisplay(min), max: roundForDisplay(max), midpoint: roundForDisplay((min + max) / 2) };
+    const known = entries.flatMap((entry) => entry[key] ? [entry[key]] : []);
+    const min = known.reduce((sum, range) => sum + range.min, 0);
+    const max = known.reduce((sum, range) => sum + range.max, 0);
+    const subtotal = { min: roundForDisplay(min), max: roundForDisplay(max), midpoint: roundForDisplay((min + max) / 2) };
+    return known.length === entries.length ? subtotal : {
+      min: null, max: null, midpoint: null, missing_entries: entries.length - known.length, known_subtotal: known.length ? subtotal : null,
+    };
   });
 }
 
 export function macroColumns(macros: MacroRanges) {
   return {
-    kcal_min: macros.kcal.min,
-    kcal_max: macros.kcal.max,
-    protein_min: macros.protein.min,
-    protein_max: macros.protein.max,
-    carbs_min: macros.carbs.min,
-    carbs_max: macros.carbs.max,
-    fat_min: macros.fat.min,
-    fat_max: macros.fat.max,
+    kcal_min: macros.kcal?.min ?? null,
+    kcal_max: macros.kcal?.max ?? null,
+    protein_min: macros.protein?.min ?? null,
+    protein_max: macros.protein?.max ?? null,
+    carbs_min: macros.carbs?.min ?? null,
+    carbs_max: macros.carbs?.max ?? null,
+    fat_min: macros.fat?.min ?? null,
+    fat_max: macros.fat?.max ?? null,
   };
 }

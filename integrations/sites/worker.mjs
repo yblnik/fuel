@@ -85,11 +85,13 @@ async function loadDay(date) {
     const response = await fetch(url);
     if (!response.ok) throw new Error('The test diary could not be loaded.');
     const day = await response.json();
-    summary.textContent = day.date + ' · ' + day.totals.carbs.midpoint + ' g carbs (midpoint)';
+    const carbs = day.totals.carbs.midpoint;
+    summary.textContent = day.date + ' · ' + (carbs == null ? 'carb total incomplete' : carbs + ' g carbs (midpoint)');
     entries.replaceChildren(...day.slots.flatMap(slot => slot.entries.map(entry => {
       const li = document.createElement('li');
-      const {min,max} = entry.macros.carbs;
-      li.textContent = (entry.display_name ?? entry.free_text ?? 'Diary entry') + ' · ' + (min === max ? min : min + '–' + max) + ' g carbs';
+      const range = entry.macros.carbs;
+      const carbs = range == null ? 'carbs unknown' : (range.min === range.max ? range.min : range.min + '–' + range.max) + ' g carbs';
+      li.textContent = (entry.display_name ?? entry.free_text ?? 'Diary entry') + ' · ' + carbs;
       return li;
     })));
     return day;

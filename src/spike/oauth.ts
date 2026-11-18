@@ -7,27 +7,7 @@ import { z } from 'zod';
 import type { Database } from '../db/connect.js';
 import { testOAuthClients as clients, testOAuthRequests as requests, testOAuthTokens as tokens } from './oauth-schema.js';
 
-const base = 'https://resalecommunity.store/fuel-test';
 const callback = 'https://claude.ai/api/mcp/auth_callback';
-const resource = `${base}/mcp`;
-const issuer = `${base}/oauth`;
-const scope = 'fuel:test';
-const cookiePath = '/fuel-test/oauth/complete';
-const resourceMetadata = 'https://resalecommunity.store/.well-known/oauth-protected-resource/fuel-test/mcp';
-const serverMetadata = {
-  issuer,
-  authorization_endpoint: `${issuer}/authorize`,
-  token_endpoint: `${issuer}/token`,
-  registration_endpoint: `${issuer}/register`,
-  revocation_endpoint: `${issuer}/revoke`,
-  response_types_supported: ['code'],
-  response_modes_supported: ['query'],
-  grant_types_supported: ['authorization_code', 'refresh_token'],
-  code_challenge_methods_supported: ['S256'],
-  token_endpoint_auth_methods_supported: ['none', 'client_secret_post', 'client_secret_basic'],
-  revocation_endpoint_auth_methods_supported: ['none', 'client_secret_post', 'client_secret_basic'],
-  scopes_supported: [scope],
-};
 
 const uuid = z.uuid();
 const secret = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
@@ -38,16 +18,11 @@ const registration = z.object({
   grant_types: z.array(z.enum(['authorization_code', 'refresh_token'])).min(1).max(2).optional(),
   token_endpoint_auth_method: z.enum(['none', 'client_secret_post', 'client_secret_basic']).default('client_secret_basic'),
 });
-const authorization = z.object({
+const authorizationFields = {
   client_id: uuid, redirect_uri: z.literal(callback), response_type: z.literal('code'),
   code_challenge: secret, code_challenge_method: z.literal('S256'),
-  state: z.string().min(1).max(1024).optional(), scope: z.literal(scope).optional(),
-  resource: z.literal(resource).optional(),
-});
-const grantData = z.discriminatedUnion('grant_type', [
-  z.object({ grant_type: z.literal('authorization_code'), code: secret, code_verifier: codeVerifier, redirect_uri: z.literal(callback), resource: z.literal(resource).optional() }),
-  z.object({ grant_type: z.literal('refresh_token'), refresh_token: secret, scope: z.literal(scope).optional(), resource: z.literal(resource).optional() }),
-]);
+  state: z.string().min(1).max(1024).optional(),
+};
 
 export function hashCredential(value: string) {
   return createHash('sha256').update(value).digest('hex');
@@ -60,7 +35,7 @@ export function credentialMatches(value: string, expectedHash: string) {
 function newSecret() { return randomBytes(32).toString('base64url'); }
 function after(seconds: number) { return new Date(Date.now() + seconds * 1_000); }
 
-function issueTokens(client_id: string) {
+function issueTokens(client_id: string, scope: string) {
   const access_token = newSecret();
   const refresh_token = newSecret();
   const expires_in = 30 * 60;
@@ -81,7 +56,30 @@ function clientCredentials(header: string | undefined, form: URLSearchParams) {
   return { id: parts[0], secret: parts[1], method: 'client_secret_basic' };
 }
 
-export function createTestOAuth(db: Database, approvalUrl: string, ownerHash: string) {
+type Approval = { kind: 'site'; url: string; keyHash: string } | { kind: 'owner'; keyHash: string };
+
+export function createOAuth(db: Database, base: string, scope: string, approval: Approval) {
+  const resource = `${base}/mcp`;
+  const issuer = `${base}/oauth`;
+  const { origin, pathname } = new URL(issuer);
+  const cookiePath = `${pathname}/`;
+  const resourceMetadata = `${origin}/.well-known/oauth-protected-resource${new URL(resource).pathname}`;
+  const approvalUrl = approval.kind === 'site' ? approval.url : `${issuer}/consent`;
+  const serverMetadata = {
+    issuer,
+    authorization_endpoint: `${issuer}/authorize`, token_endpoint: `${issuer}/token`,
+    registration_endpoint: `${issuer}/register`, revocation_endpoint: `${issuer}/revoke`,
+    response_types_supported: ['code'], response_modes_supported: ['query'],
+    grant_types_supported: ['authorization_code', 'refresh_token'], code_challenge_methods_supported: ['S256'],
+    token_endpoint_auth_methods_supported: ['none', 'client_secret_post', 'client_secret_basic'],
+    revocation_endpoint_auth_methods_supported: ['none', 'client_secret_post', 'client_secret_basic'],
+    scopes_supported: [scope],
+  };
+  const authorization = z.object({ ...authorizationFields, scope: z.literal(scope).optional(), resource: z.literal(resource).optional() });
+  const grantData = z.discriminatedUnion('grant_type', [
+    z.object({ grant_type: z.literal('authorization_code'), code: secret, code_verifier: codeVerifier, redirect_uri: z.literal(callback), resource: z.literal(resource).optional() }),
+    z.object({ grant_type: z.literal('refresh_token'), refresh_token: secret, scope: z.literal(scope).optional(), resource: z.literal(resource).optional() }),
+  ]);
   const routes = new Hono();
   let window = { reset: 0, count: 0 };
   routes.use('*', async (context, next) => {
@@ -155,17 +153,41 @@ export function createTestOAuth(db: Database, approvalUrl: string, ownerHash: st
     return c.redirect(url.href, 303);
   });
 
-  routes.post('/approve', async (c) => {
-    const header = c.req.header('Authorization');
-    if (!header?.startsWith('Bearer ') || !credentialMatches(header.slice(7), ownerHash)) return c.json({ error: 'unauthorized' }, 401);
-    const input = z.strictObject({ request: uuid }).safeParse(await c.req.json().catch(() => null));
-    if (!input.success) return c.json({ error: 'invalid_request' }, 400);
-    const [request] = await db.update(requests).set({ approved: true }).where(and(
-      eq(requests.id, input.data.request), isNull(requests.code_hash), gt(requests.expires_at, new Date()),
-    )).returning({ id: requests.id });
-    if (!request) return c.json({ error: 'Start again from Claude Connectors.' }, 410);
-    return c.json({ complete_url: `${issuer}/complete?request=${request.id}` });
-  });
+  if (approval.kind === 'site') {
+    routes.post('/approve', async (c) => {
+      const header = c.req.header('Authorization');
+      if (!header?.startsWith('Bearer ') || !credentialMatches(header.slice(7), approval.keyHash)) return c.json({ error: 'unauthorized' }, 401);
+      const input = z.strictObject({ request: uuid }).safeParse(await c.req.json().catch(() => null));
+      if (!input.success) return c.json({ error: 'invalid_request' }, 400);
+      const [request] = await db.update(requests).set({ approved: true }).where(and(
+        eq(requests.id, input.data.request), isNull(requests.code_hash), gt(requests.expires_at, new Date()),
+      )).returning({ id: requests.id });
+      if (!request) return c.json({ error: 'Start again from Claude Connectors.' }, 410);
+      return c.json({ complete_url: `${issuer}/complete?request=${request.id}` });
+    });
+  } else {
+    routes.get('/consent', (c) => {
+      const id = uuid.safeParse(c.req.query('request'));
+      if (!id.success || !getCookie(c, `fuel_oauth_${id.data}`)) return c.text('Start again from Claude Connectors.', 400);
+      c.header('Referrer-Policy', 'strict-origin');
+      c.header('Content-Security-Policy', "default-src 'none'; form-action 'self' https://claude.ai; frame-ancestors 'none'; base-uri 'none'");
+      return c.html(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Allow Claude</title><main><h1>Allow Claude</h1><p>Claude will be able to read and write your private Fuel diary.</p><form method="post" action="${pathname}/consent"><input type="hidden" name="request" value="${id.data}"><label>Fuel access key <input type="password" name="key" required autocomplete="current-password"></label> <button>Allow Claude</button></form></main></html>`);
+    });
+    routes.post('/consent', async (c) => {
+      if (c.req.header('Origin') !== origin) return c.text('Start again from Claude Connectors.', 403);
+      const input = z.strictObject({ request: uuid, key: z.string().regex(/^[a-f0-9]{64}$/) })
+        .safeParse(await c.req.parseBody().catch(() => null));
+      if (!input.success || !credentialMatches(input.data.key, approval.keyHash)) return c.text('Invalid Fuel access key.', 401);
+      const browser = secret.safeParse(getCookie(c, `fuel_oauth_${input.data.request}`));
+      if (!browser.success) return c.text('Open this approval in the browser where you started connecting Claude.', 400);
+      const [request] = await db.update(requests).set({ approved: true }).where(and(
+        eq(requests.id, input.data.request), eq(requests.browser_hash, hashCredential(browser.data)),
+        isNull(requests.code_hash), gt(requests.expires_at, new Date()),
+      )).returning({ id: requests.id });
+      if (!request) return c.text('This approval has expired. Start again from Claude Connectors.', 410);
+      return c.redirect(`${issuer}/complete?request=${request.id}`, 303);
+    });
+  }
 
   routes.get('/complete', async (c) => {
     const id = uuid.safeParse(c.req.query('request'));
@@ -191,7 +213,7 @@ export function createTestOAuth(db: Database, approvalUrl: string, ownerHash: st
     if (!grant.success || new Set(form.keys()).size !== form.size) return c.json({ error: 'invalid_request' }, 400);
     const client = await authenticatedClient(c.req.header('Authorization'), form);
     if (!client) return c.json({ error: 'invalid_client' }, 401);
-    const next = issueTokens(client.id);
+    const next = issueTokens(client.id, scope);
     const data = grant.data;
     const now = new Date();
     if (data.grant_type === 'authorization_code') {
@@ -241,4 +263,8 @@ export function createTestOAuth(db: Database, approvalUrl: string, ownerHash: st
       return Boolean(row);
     },
   };
+}
+
+export function createTestOAuth(db: Database, approvalUrl: string, ownerHash: string) {
+  return createOAuth(db, 'https://resalecommunity.store/fuel-test', 'fuel:test', { kind: 'site', url: approvalUrl, keyHash: ownerHash });
 }

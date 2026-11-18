@@ -24,10 +24,10 @@ async function recipeMacros(db: Database | Transaction, ingredients: RecipeIngre
     }
     const multiplier = grams / 100;
     return {
-      kcal: food.kcal * multiplier,
-      protein: food.protein * multiplier,
-      carbs: food.carbs * multiplier,
-      fat: food.fat * multiplier,
+      kcal: food.kcal == null ? null : food.kcal * multiplier,
+      protein: food.protein == null ? null : food.protein * multiplier,
+      carbs: food.carbs == null ? null : food.carbs * multiplier,
+      fat: food.fat == null ? null : food.fat * multiplier,
     };
   }));
 }
@@ -35,7 +35,7 @@ async function recipeMacros(db: Database | Transaction, ingredients: RecipeIngre
 export async function requireRecipe(db: Database | Transaction, id: string) {
   const [recipe] = await db.select().from(recipes).where(eq(recipes.id, id));
   if (!recipe) throw new DomainError('not_found', 'Recipe was not found.');
-  return { ...recipe, macros_per_batch: await recipeMacros(db, recipe.ingredients) };
+  return { ...recipe, macros_per_batch: recipe.draft ? { kcal: null, protein: null, carbs: null, fat: null } : await recipeMacros(db, recipe.ingredients) };
 }
 
 function searchable(value: string) {
@@ -118,6 +118,7 @@ export function createCatalog(db: Database) {
         cooked_yield_g: details.cooked_yield_g ?? null,
         method: details.method ?? null,
         notes: details.notes ?? null,
+        draft: false,
       };
       return db.transaction(async (tx) => {
         const macros_per_batch = await recipeMacros(tx, values.ingredients);

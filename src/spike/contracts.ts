@@ -6,7 +6,11 @@ import {
 } from '../domain/contracts.js';
 import { bases, clients, confidences, foodSources, groceryStatuses, slots, statuses } from '../domain/model.js';
 
-const summaryItem = z.object({ min: z.number(), max: z.number(), midpoint: z.number() });
+const knownTotal = z.object({ min: z.number(), max: z.number(), midpoint: z.number() });
+const summaryItem = z.object({
+  min: z.number().nullable(), max: z.number().nullable(), midpoint: z.number().nullable(),
+  missing_entries: z.number().int().positive().optional(), known_subtotal: knownTotal.nullable().optional(),
+});
 const totals = z.object({ kcal: summaryItem, protein: summaryItem, carbs: summaryItem, fat: summaryItem });
 const entry = z.object({
   id: z.uuid(), created_at: z.string(), updated_at: z.string(), created_by_client: z.enum(clients),
@@ -23,7 +27,7 @@ const day = z.object({
 });
 
 const audit = { id: z.uuid(), created_at: z.string(), updated_at: z.string(), created_by_client: z.enum(clients) };
-const amounts = { kcal: z.number(), protein: z.number(), carbs: z.number(), fat: z.number() };
+const amounts = { kcal: z.number().nullable(), protein: z.number().nullable(), carbs: z.number().nullable(), fat: z.number().nullable() };
 const food = z.object({
   ...audit, ...amounts, name: z.string(), brand: z.string().nullable(), store: z.string().nullable(), basis: z.enum(bases),
   unit_name: z.string().nullable(), unit_grams: z.number().nullable(), source: z.enum(foodSources),
@@ -32,7 +36,7 @@ const food = z.object({
 const recipe = z.object({
   ...audit, name: z.string(), ingredients: z.array(z.object({ food_id: z.uuid(), grams: z.number(), basis: z.enum(bases) })),
   cooked_yield_g: z.number().nullable(), method: z.string().nullable(), notes: z.string().nullable(),
-  version: z.number().int(), macros_per_batch: z.object(amounts),
+  version: z.number().int(), draft: z.boolean(), macros_per_batch: z.object(amounts),
 });
 const planItem = z.object({
   ...audit, date: z.iso.date(), slot: z.enum(slots), grams: z.number(), food_id: z.uuid().nullable(),

@@ -22,6 +22,13 @@
       "when": 1795022800787,
       "tag": "0002_food_planning_tools",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1795024378363,
+      "tag": "0003_private_diary_and_training",
+      "breakpoints": true
     }
   ]
 }

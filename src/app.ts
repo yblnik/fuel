@@ -3,8 +3,9 @@ import { sql } from 'drizzle-orm';
 import type { Database } from './db/connect.js';
 import { createSpikeRoutes } from './spike/routes.js';
 import type { SpikeConfig } from './spike/routes.js';
+import { createPrivateRoutes } from './private/routes.js';
 
-export function createApp(db: Database, spike?: SpikeConfig) {
+export function createApp(db: Database, spike?: SpikeConfig, ownerKeyHash?: string) {
   const app = new Hono();
   app.get('/health', async (context) => {
     context.header('Cache-Control', 'no-store');
@@ -16,5 +17,6 @@ export function createApp(db: Database, spike?: SpikeConfig) {
     }
   });
   if (spike) app.route('/test', createSpikeRoutes(spike));
+  if (ownerKeyHash) app.route('/personal', createPrivateRoutes(db, ownerKeyHash));
   return app;
 }

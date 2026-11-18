@@ -11,7 +11,10 @@ import { createFuel } from '../domain/fuel.js';
 import { spikeToolCatalog, spikeTools } from './contracts.js';
 import type { SpikeTool } from './contracts.js';
 import { createTestOAuth } from './oauth.js';
-import { callFoodTool, testInstructions } from './food-tools.js';
+import { callFoodTool, diaryInstructions, testInstructions } from './food-tools.js';
+import { callTrainingTool, privateCatalog, privateTools } from '../private/training-tools.js';
+import type { PrivateTool, TrainingTool } from '../private/training-tools.js';
+import type { Client } from '../domain/model.js';
 
 export type SpikeConfig = { db: Database; claudeHash: string; chatgptHash: string; approvalUrl?: string };
 
@@ -23,12 +26,11 @@ function authorize(header: string | undefined, expected: Buffer) {
 
 function toolError(error: unknown) {
   if (error instanceof DomainError) return error.message;
-  if (error instanceof ZodError) return 'The input did not match the test diary tool schema.';
-  return 'The Fuel test diary is temporarily unavailable.';
+  if (error instanceof ZodError) return 'The input did not match the Fuel tool schema.';
+  return 'Fuel is temporarily unavailable.';
 }
 
 export function createSpikeRoutes({ db, claudeHash, chatgptHash, approvalUrl }: SpikeConfig) {
-  const fuel = createFuel(db);
   const app = new Hono();
   const hashes = { claude: Buffer.from(claudeHash, 'hex'), 'chatgpt-gpt': Buffer.from(chatgptHash, 'hex') };
   const windows = new Map<keyof typeof hashes, { until: number; count: number }>();
@@ -56,16 +58,34 @@ export function createSpikeRoutes({ db, claudeHash, chatgptHash, approvalUrl }: 
     }
     await next();
   });
-  app.use('*', bodyLimit({ maxSize: 65_536 }));
+  attachFoodRoutes(app, db, true);
+  return app;
+}
 
+export function attachFoodRoutes(app: Hono, db: Database, sandbox: boolean) {
+  const fuel = createFuel(db);
+  const activeTools = sandbox ? spikeTools : privateTools;
+  const schemas = (name: PrivateTool) => sandbox ? spikeTools[name as SpikeTool] : privateTools[name];
+
+  async function call(name: PrivateTool, client: Client, args: unknown) {
+    if (!sandbox && name === 'get_context') {
+      spikeTools.get_context.inputSchema.parse(args);
+      const [context, next_workout] = await Promise.all([fuel.getContext(), callTrainingTool(db, client, 'get_next_workout', {})]);
+      return privateTools.get_context.outputSchema.parse(JSON.parse(JSON.stringify({ ...context, next_workout, instructions: diaryInstructions })));
+    }
+    if (Object.hasOwn(spikeTools, name)) return callFoodTool(fuel, client, name as SpikeTool, args, sandbox);
+    const result = await callTrainingTool(db, client, name as TrainingTool, args);
+    return schemas(name).outputSchema.parse(JSON.parse(JSON.stringify(result)));
+  }
+  app.use('*', bodyLimit({ maxSize: 65_536 }));
   app.all('/mcp', async (context) => {
-    const server = new McpServer({ name: 'Fuel Test Diary', version: '0.3.0' }, { instructions: testInstructions });
-    for (const name of Object.keys(spikeTools) as SpikeTool[]) {
-      server.registerTool<ZodType, ZodType>(name, spikeTools[name], async (payload) => {
+    const server = new McpServer({ name: sandbox ? 'Fuel Test Diary' : 'Fuel', version: '0.4.0' }, { instructions: sandbox ? testInstructions : diaryInstructions });
+    for (const name of Object.keys(activeTools) as PrivateTool[]) {
+      server.registerTool<ZodType, ZodType>(name, schemas(name), async (payload) => {
         try {
-          const structuredContent = await callFoodTool(fuel, 'claude', name, payload, true);
+          const structuredContent = await call(name, 'claude', payload);
           const summary = name === 'get_day' || name === 'get_range' || name === 'get_context'
-            ? 'See the diary and carb ranges per item and meal slot.' : 'Fuel test operation completed.';
+            ? 'See the diary and carb ranges per item and meal slot.' : 'Fuel operation completed.';
           return { structuredContent, content: [{ type: 'text', text: summary }] };
         } catch (error) {
           return { isError: true, content: [{ type: 'text', text: toolError(error) }] };
@@ -81,13 +101,14 @@ export function createSpikeRoutes({ db, claudeHash, chatgptHash, approvalUrl }: 
     }
   });
 
-  app.get('/api/tools', (context) => context.json({ tools: spikeToolCatalog() }));
+  app.get('/api/tools', (context) => context.json({ tools: sandbox ? spikeToolCatalog() : privateCatalog() }));
 
   app.post('/api/:tool', async (context) => {
     const name = context.req.param('tool');
-    if (!Object.hasOwn(spikeTools, name)) return context.json({ error: 'Tool not found' }, 404);
+    if (!Object.hasOwn(activeTools, name)) return context.json({ error: 'Tool not found' }, 404);
     try {
-      return context.json(await callFoodTool(fuel, 'chatgpt-gpt', name as SpikeTool, await context.req.json(), true));
+      const client = sandbox ? 'chatgpt-gpt' : context.req.header('Authorization') ? 'claude' : 'pwa';
+      return context.json(await call(name as PrivateTool, client, await context.req.json()));
     } catch (error) {
       if (error instanceof SyntaxError) return context.json({ error: 'Send a valid JSON object.' }, 400);
       const status = error instanceof DomainError && error.code === 'conflict' ? 409
@@ -97,5 +118,4 @@ export function createSpikeRoutes({ db, claudeHash, chatgptHash, approvalUrl }: 
     }
   });
 
-  return app;
 }

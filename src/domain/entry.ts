@@ -9,6 +9,10 @@ import type { Basis } from './model.js';
 
 export type EntryRow = typeof foodEntries.$inferSelect;
 
+function range(min: number | null, max: number | null) {
+  return min == null || max == null ? null : { min, max };
+}
+
 export function presentEntry(row: EntryRow) {
   const {
     kcal_min, kcal_max, protein_min, protein_max, carbs_min, carbs_max, fat_min, fat_max, ...entry
@@ -19,10 +23,10 @@ export function presentEntry(row: EntryRow) {
     updated_at: entry.updated_at.toISOString(),
     eaten_at: entry.eaten_at?.toISOString() ?? null,
     macros: {
-      kcal: { min: kcal_min, max: kcal_max },
-      protein: { min: protein_min, max: protein_max },
-      carbs: { min: carbs_min, max: carbs_max },
-      fat: { min: fat_min, max: fat_max },
+      kcal: range(kcal_min, kcal_max),
+      protein: range(protein_min, protein_max),
+      carbs: range(carbs_min, carbs_max),
+      fat: range(fat_min, fat_max),
     },
   };
 }
@@ -53,6 +57,7 @@ async function calculateEntry(db: Transaction, input: FoodEntryInput) {
 
   if (input.recipe_id) {
     const recipe = await requireRecipe(db, input.recipe_id);
+    if (recipe.draft && !input.macros) throw new DomainError('invalid_input', 'Complete the draft recipe or provide macro ranges for this entry.');
     if (input.basis && input.basis !== 'cooked') {
       throw new DomainError('invalid_input', 'Recipe portion weights use the cooked basis.');
     }

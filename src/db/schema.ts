@@ -2,25 +2,19 @@ import { sql } from 'drizzle-orm';
 import {
   boolean, check, date, foreignKey, index, integer, jsonb, numeric, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid,
 } from 'drizzle-orm/pg-core';
-import { bases, clients, confidences, foodSources, groceryStatuses, slots, statuses } from '../domain/model.js';
+import { bases, confidences, foodSources, groceryStatuses, slots, statuses } from '../domain/model.js';
 import type { DuplicateWarning, RecipeIngredient } from '../domain/model.js';
+import { auditFields } from './audit-fields.js';
+export { client } from './audit-fields.js';
 export { testOAuthClients, testOAuthRequests, testOAuthTokens } from '../spike/oauth-schema.js';
+export { exercises, workoutTemplates, rotationState, workoutSessions, setLogs, bodyNotes, workoutCode, workoutStatus, equipment } from '../domain/training-schema.js';
 
-export const client = pgEnum('client', clients);
 export const basis = pgEnum('weight_basis', bases);
 export const source = pgEnum('food_source', foodSources);
 export const slot = pgEnum('meal_slot', slots);
 export const confidence = pgEnum('food_confidence', confidences);
 export const status = pgEnum('food_entry_status', statuses);
 
-function auditFields() {
-  return {
-    id: uuid().defaultRandom().primaryKey(),
-    created_at: timestamp({ withTimezone: true }).defaultNow().notNull(),
-    updated_at: timestamp({ withTimezone: true }).defaultNow().notNull(),
-    created_by_client: client().notNull(),
-  };
-}
 
 export const foods = pgTable('foods', {
   ...auditFields(),
@@ -28,10 +22,10 @@ export const foods = pgTable('foods', {
   brand: text(),
   store: text(),
   basis: basis().notNull(),
-  kcal: numeric({ mode: 'number' }).notNull(),
-  protein: numeric({ mode: 'number' }).notNull(),
-  carbs: numeric({ mode: 'number' }).notNull(),
-  fat: numeric({ mode: 'number' }).notNull(),
+  kcal: numeric({ mode: 'number' }),
+  protein: numeric({ mode: 'number' }),
+  carbs: numeric({ mode: 'number' }),
+  fat: numeric({ mode: 'number' }),
   unit_name: text(),
   unit_grams: numeric({ mode: 'number' }),
   source: source().notNull(),
@@ -52,6 +46,7 @@ export const recipes = pgTable('recipes', {
   method: text(),
   notes: text(),
   version: integer().default(1).notNull(),
+  draft: boolean().default(false).notNull(),
 }, (table) => [
   check('recipe_positive_yield', sql`${table.cooked_yield_g} > 0`),
   check('recipe_positive_version', sql`${table.version} > 0`),
@@ -70,14 +65,14 @@ export const foodEntries = pgTable('food_entries', {
   portion_grams: numeric({ mode: 'number' }),
   effective_grams: numeric({ mode: 'number' }),
   basis: basis(),
-  kcal_min: numeric({ mode: 'number' }).notNull(),
-  kcal_max: numeric({ mode: 'number' }).notNull(),
-  protein_min: numeric({ mode: 'number' }).notNull(),
-  protein_max: numeric({ mode: 'number' }).notNull(),
-  carbs_min: numeric({ mode: 'number' }).notNull(),
-  carbs_max: numeric({ mode: 'number' }).notNull(),
-  fat_min: numeric({ mode: 'number' }).notNull(),
-  fat_max: numeric({ mode: 'number' }).notNull(),
+  kcal_min: numeric({ mode: 'number' }),
+  kcal_max: numeric({ mode: 'number' }),
+  protein_min: numeric({ mode: 'number' }),
+  protein_max: numeric({ mode: 'number' }),
+  carbs_min: numeric({ mode: 'number' }),
+  carbs_max: numeric({ mode: 'number' }),
+  fat_min: numeric({ mode: 'number' }),
+  fat_max: numeric({ mode: 'number' }),
   macros_overridden: boolean().default(false).notNull(),
   confidence: confidence().notNull(),
   status: status().notNull(),
@@ -94,7 +89,11 @@ export const foodEntries = pgTable('food_entries', {
     and ${table.grams} > 0 and ${table.portion_fraction} > 0 and ${table.portion_fraction} <= 1
     and ${table.portion_grams} > 0 and ${table.effective_grams} > 0`),
   check('food_entry_macro_ranges', sql`
-    0 <= ${table.kcal_min} and ${table.kcal_min} <= ${table.kcal_max}
+    (${table.kcal_min} is null) = (${table.kcal_max} is null)
+    and (${table.protein_min} is null) = (${table.protein_max} is null)
+    and (${table.carbs_min} is null) = (${table.carbs_max} is null)
+    and (${table.fat_min} is null) = (${table.fat_max} is null)
+    and 0 <= ${table.kcal_min} and ${table.kcal_min} <= ${table.kcal_max}
     and 0 <= ${table.protein_min} and ${table.protein_min} <= ${table.protein_max}
     and 0 <= ${table.carbs_min} and ${table.carbs_min} <= ${table.carbs_max}
     and 0 <= ${table.fat_min} and ${table.fat_min} <= ${table.fat_max}`),
@@ -117,6 +116,11 @@ export const handoffNotes = pgTable('handoff_notes', {
   singleton: boolean().default(true).notNull().unique(),
   note: text().notNull(),
 }, (table) => [check('handoff_singleton', sql`${table.singleton}`)]);
+
+export const ownerSessions = pgTable('owner_sessions', {
+  key_hash: text().primaryKey(),
+  expires_at: timestamp({ withTimezone: true }).notNull(),
+}, (table) => [index('owner_session_expiry').on(table.expires_at)]);
 
 export const mealPlans = pgTable('meal_plans', {
   ...auditFields(),

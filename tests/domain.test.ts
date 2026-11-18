@@ -16,6 +16,7 @@ import { connect } from '../src/db/connect.js';
 import { events, foodEntries } from '../src/db/schema.js';
 import type { FoodEntryInput } from '../src/domain/contracts.js';
 import { createFuel } from '../src/domain/fuel.js';
+import { createTraining } from '../src/domain/training.js';
 import { spikeTools } from '../src/spike/contracts.js';
 import type { SpikeTool } from '../src/spike/contracts.js';
 
@@ -71,7 +72,8 @@ afterAll(async () => {
 
 beforeEach(async () => {
   const clearDiary = sql`truncate events, food_entries, recipes, foods, profile_kv, meal_plans,
-    grocery_items, grocery_lists, handoff_notes, day_notes`;
+    grocery_items, grocery_lists, handoff_notes, day_notes, exercises, workout_templates, rotation_state,
+    workout_sessions, set_logs, body_notes, owner_sessions`;
   await Promise.all([connection.db.execute(clearDiary), spikeConnection.db.execute(clearDiary)]);
 });
 
@@ -106,13 +108,13 @@ describe('food diary on PostgreSQL', () => {
       ],
     });
     expect(entries.map((entry) => entry.effective_grams)).toEqual([31, 168, 10]);
-    expect(entries.map((entry) => entry.macros.carbs.min)).toEqual([12.4, 67.2, 4]);
+    expect(entries.map((entry) => entry.macros.carbs?.min)).toEqual([12.4, 67.2, 4]);
     expect(entries[0]?.macros.kcal).toEqual({ min: 77.5, max: 77.5 });
     const day = await fuel.getDay({});
     expect(day.date).toBe(date);
     expect(day.totals.carbs).toEqual({ min: 83.6, max: 83.6, midpoint: 83.6 });
     expect(day.slots.find((slot) => slot.slot === 'lunch')?.totals.carbs.midpoint).toBe(79.6);
-    expect(day.slots.find((slot) => slot.slot === 'snack')?.entries[0]?.macros.carbs.min).toBe(4);
+    expect(day.slots.find((slot) => slot.slot === 'snack')?.entries[0]?.macros.carbs?.min).toBe(4);
   });
 
   it('only totals active eaten and partially eaten rows, with ranges and midpoints', async () => {
@@ -176,11 +178,11 @@ describe('food diary on PostgreSQL', () => {
     const meal = { date, recipe_id: recipe.id, slot: 'lunch', status: 'eaten', confidence: 'label_weighed' } as const;
     await expect(fuel.logFood('pwa', { idempotency_key: 'grams', entries: [{ ...meal, grams: 50 }] })).rejects.toMatchObject({ code: 'invalid_input' });
     const fraction = await fuel.logFood('pwa', { idempotency_key: 'half', entries: [{ ...meal, portion_fraction: 0.5 }] });
-    expect(fraction.entries[0]?.macros.carbs.min).toBe(20);
+    expect(fraction.entries[0]?.macros.carbs?.min).toBe(20);
     const withYield = await fuel.upsertRecipe('pwa', { ...base, ingredients: [...base.ingredients], id: recipe.id, cooked_yield_g: 250 });
     expect(withYield.version).toBe(2);
     const grams = await fuel.logFood('pwa', { idempotency_key: 'grams', entries: [{ ...meal, grams: 50, basis: 'cooked' }] });
-    expect(grams.entries[0]?.macros.carbs.min).toBe(8);
+    expect(grams.entries[0]?.macros.carbs?.min).toBe(8);
     await expect(fuel.logFood('pwa', { idempotency_key: 'raw', entries: [{ ...meal, grams: 50, basis: 'raw' }] })).rejects.toMatchObject({ code: 'invalid_input' });
   });
 
@@ -322,7 +324,7 @@ describe('food diary on PostgreSQL', () => {
       });
       expect((await tool('get_context', {})).pending.some(({ id }) => id === log.entries[0]?.id)).toBe(true);
       const eaten = await tool('set_entry_status', { entry_id: log.entries[0]?.id, status: 'eaten' });
-      expect((await tool('correct_entry', { entry_id: eaten.id, changes: { grams: 20 } })).macros.carbs.min).toBe(10);
+      expect((await tool('correct_entry', { entry_id: eaten.id, changes: { grams: 20 } })).macros.carbs?.min).toBe(10);
       await tool('day_note', { date, note: 'Test entry checked.' });
       const day = await tool('get_day', { date });
       expect(day.note).toBe('Test entry checked.');
@@ -421,5 +423,60 @@ describe('food diary on PostgreSQL', () => {
     expect(rotated.status).toBe(200);
     expect((await list(access_token)).status).toBe(401);
     expect((await token({ grant_type: 'refresh_token', refresh_token })).status).toBe(400);
+  });
+
+  it('keeps unknown nutrients out of totals and shows known subtotals separately', async () => {
+    await fuel.logFood('import', { idempotency_key: 'partial-history', entries: [
+      freeEntry({ macros: { ...estimate, fat: null, carbs: { min: 10, max: 20 } } }), freeEntry(),
+    ] });
+    const day = await fuel.getDay({ date });
+    expect(day.totals.carbs).toMatchObject({ min: 20, max: 40 });
+    expect(day.totals.fat).toEqual({ min: null, max: null, midpoint: null, missing_entries: 1, known_subtotal: { min: 2, max: 6, midpoint: 4 } });
+  });
+
+  it('gates the personal diary with a revocable owner session and rejects cross-origin writes', async () => {
+    const key = createHash('sha256').update(randomUUID()).digest('hex');
+    const hash = createHash('sha256').update(key).digest('hex');
+    const app = createApp(connection.db, undefined, hash);
+    const prefix = '/personal';
+    const origin = 'https://resalecommunity.store';
+    expect((await app.request(`${prefix}/api/tools`)).status).toBe(401);
+    const challenge = await app.request(`${prefix}/mcp`);
+    expect(challenge.headers.get('WWW-Authenticate')).toContain('fuel-private/mcp');
+    const login = await app.request(`${prefix}/login`, { method: 'POST', headers: { Origin: origin }, body: new URLSearchParams({ key }) });
+    expect(login.status).toBe(303);
+    const cookie = login.headers.get('Set-Cookie')!;
+    expect(cookie).toContain('HttpOnly');
+    const header = cookie.split(';')[0]!;
+    const spec = await app.request(`${prefix}/api/openapi.json`, { headers: { Cookie: header } });
+    expect((await spec.json()).openapi).toBe('3.1.0');
+    const write = await app.request(`${prefix}/api/set_preference`, {
+      method: 'POST', headers: { Cookie: header, Origin: 'https://different.example', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key: 'logging_rules', value: 'example' }),
+    });
+    expect(write.status).toBe(403);
+    const logout = await app.request(`${prefix}/logout`, { method: 'POST', headers: { Origin: origin, Cookie: header } });
+    expect(logout.status).toBe(303);
+    expect((await app.request(`${prefix}/api/tools`, { headers: { Cookie: header } })).status).toBe(401);
+  });
+
+  it('advances the training rotation and keeps the workout version and last logged sets', async () => {
+    const training = createTraining(connection.db, () => new Date('2026-11-18T15:00:00Z'));
+    const exercise = await training.upsertExercise('pwa', { name: 'Test row', equipment: 'cable' });
+    const prescription = { exercise_id: exercise.id, sets: 2, rep_min: 8, rep_max: 12 };
+    const a = await training.updateTemplate('pwa', { code: 'A', exercises: [prescription] });
+    const b = await training.updateTemplate('pwa', { code: 'B', exercises: [prescription] });
+    expect((await training.getNextWorkout()).next).toBe('A');
+    const input = { idempotency_key: 'test-rotation', template_id: a.id, date, status: 'done',
+      sets: [{ exercise_id: exercise.id, set_no: 1, reps: 9, weight_kg: 25 }] };
+    expect((await training.logWorkout('pwa', input)).session.template_id).toBe(a.id);
+    expect((await training.logWorkout('claude', input)).replayed).toBe(true);
+    const next = await training.getNextWorkout();
+    expect(next.template?.id).toBe(b.id);
+    expect(next.template?.exercises[0]?.last_sets[0]).toMatchObject({ reps: 9, weight_kg: 25 });
+    const second = await training.updateTemplate('claude', { code: 'A', exercises: [prescription] });
+    expect(second.version).toBe(2);
+    await training.logWorkout('pwa', { idempotency_key: 'test-skip', template_id: b.id, date: '2026-11-19', status: 'skipped' });
+    expect((await training.getNextWorkout()).next).toBe('B');
   });
 });

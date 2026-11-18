@@ -13,12 +13,12 @@ const range = z.strictObject({ min: nutrient, max: nutrient }).refine(
 );
 
 export const macroAmounts = z.strictObject({
-  kcal: nutrient,
-  protein: nutrient,
-  carbs: nutrient,
-  fat: nutrient,
+  kcal: nutrient.nullable(),
+  protein: nutrient.nullable(),
+  carbs: nutrient.nullable(),
+  fat: nutrient.nullable(),
 });
-export const macroRanges = z.strictObject({ kcal: range, protein: range, carbs: range, fat: range });
+export const macroRanges = z.strictObject({ kcal: range.nullable(), protein: range.nullable(), carbs: range.nullable(), fat: range.nullable() });
 export type MacroAmounts = z.infer<typeof macroAmounts>;
 export type MacroRanges = z.infer<typeof macroRanges>;
 
