@@ -60,6 +60,18 @@ function searchScore(name: string, query: string, queryTrigrams: Set<string>) {
 
 export function createCatalog(db: Database) {
   return {
+    async searchRecipes(payload: unknown) {
+      const input = searchFoodsInput.parse(payload);
+      const query = searchable(input.query);
+      if (!query) return { recipes: [] };
+      const queryTrigrams = trigrams(query);
+      const rows = await db.select({ id: recipes.id, name: recipes.name, draft: recipes.draft, cooked_yield_g: recipes.cooked_yield_g }).from(recipes);
+      const results = rows.map((recipe) => ({ recipe, score: searchScore(searchable(recipe.name), query, queryTrigrams) }))
+        .filter(({ score }) => score > 0)
+        .sort((a, b) => b.score - a.score || a.recipe.name.localeCompare(b.recipe.name, 'uk') || a.recipe.id.localeCompare(b.recipe.id));
+      return { recipes: results.slice(0, input.limit).map(({ recipe }) => recipe) };
+    },
+
     async searchFoods(payload: unknown) {
       const input = searchFoodsInput.parse(payload);
       const query = searchable(input.query);

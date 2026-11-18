@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { and, eq, gt, lte } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
@@ -24,8 +25,15 @@ export function privateKeyHash() {
   return stored ? ownerKey.parse(stored) : undefined;
 }
 
-const login = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Fuel</title><main><h1>Fuel</h1><form method="post" action="${path}/login"><label>Fuel access key <input type="password" name="key" required autocomplete="current-password"></label> <button>Sign in</button></form></main></html>`;
+const login = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="${path}/login.css"><title>Fuel</title><main><h1>Fuel</h1><form method="post" action="${path}/login"><label>Fuel access key <input type="password" name="key" required autocomplete="current-password" autocapitalize="none" spellcheck="false"></label> <button>Sign in</button></form></main></html>`;
 const home = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Fuel</title><main><h1>Fuel</h1><p>Your private diary is ready.</p><form method="post" action="${path}/logout"><button>Sign out</button></form></main></html>`;
+const webRoot = new URL('../private-web/', import.meta.url);
+const contentSecurity = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+const publicAssets = new Map([
+  ['manifest.webmanifest', 'application/manifest+json'], ['sw.js', 'text/javascript; charset=utf-8'],
+  ['login.css', 'text/css; charset=utf-8'],
+  ['icons/fuel-192.png', 'image/png'], ['icons/fuel-512.png', 'image/png'],
+]);
 
 function openApi() {
   const endpoints = privateCatalog();
@@ -51,12 +59,28 @@ export function createPrivateRoutes(db: Database, keyHash: string) {
   const oauth = createOAuth(db, base, 'fuel:personal', { kind: 'owner', keyHash });
   app.route('/oauth', oauth.routes);
 
+  async function staticAsset(name: string, contentType: string, immutable: boolean) {
+    const data = await readFile(new URL(name, webRoot)).catch(() => undefined);
+    if (!data) return new Response(null, { status: 404 });
+    return new Response(new Uint8Array(data), { headers: {
+      'Content-Type': contentType, 'Cache-Control': immutable ? 'public,max-age=31536000,immutable' : 'no-cache',
+      'X-Content-Type-Options': 'nosniff',
+    } });
+  }
+
+  for (const [name, mime] of publicAssets) app.get(`/${name}`, () => staticAsset(name, mime, false));
+  app.get('/assets/:file', (c) => {
+    const name = c.req.param('file');
+    if (!/^[\w-]+\.(css|js)$/.test(name)) return c.notFound();
+    return staticAsset(`assets/${name}`, name.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8', true);
+  });
+
   let window = { reset: 0, count: 0 };
   app.use('*', async (c, next) => {
     c.header('Cache-Control', 'no-store');
     c.header('Referrer-Policy', 'strict-origin');
     c.header('X-Content-Type-Options', 'nosniff');
-    c.header('Content-Security-Policy', "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
+    c.header('Content-Security-Policy', contentSecurity);
     if (window.reset <= Date.now()) window = { reset: Date.now() + 60_000, count: 0 };
     if (++window.count > 180) return c.json({ error: 'Rate limit reached' }, 429);
     await next();
@@ -71,7 +95,10 @@ export function createPrivateRoutes(db: Database, keyHash: string) {
     return Boolean(row);
   }
 
-  app.get('/', async (c) => c.html(await sessionMatches(getCookie(c, cookieName)) ? home : login));
+  app.get('/', async (c) => {
+    if (!await sessionMatches(getCookie(c, cookieName))) return c.html(login);
+    return c.html(await readFile(new URL('index.html', webRoot), 'utf8').catch(() => home));
+  });
   app.post('/login', bodyLimit({ maxSize: 2_048 }), async (c) => {
     if (c.req.header('Origin') !== origin) return c.text('Open the private Fuel page and sign in again.', 403);
     const input = z.strictObject({ key: ownerKey }).safeParse(await c.req.parseBody().catch(() => null));

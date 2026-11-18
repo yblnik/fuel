@@ -1,0 +1,7 @@
+:root { color-scheme: light; font: 17px system-ui, sans-serif; background: #f5f5ed; color: #203d32; }
+body { margin: 0; padding: 24px; min-height: 85vh; display: grid; place-items: center; }
+main { width: min(100%, 382px); padding: 28px; box-sizing: border-box; background: #fff; border: 1px solid #dce2d6; border-radius: 22px; }
+h1 { font-size: 2.6rem; margin: 0 0 24px; letter-spacing: -.07em; }
+form, label { display: grid; gap: 12px; }
+input, button { border: 1px solid #9bad9f; border-radius: 9px; padding: 12px; font: inherit; min-width: 0; }
+button { background: #203d32; color: #fff; border-color: #203d32; cursor: pointer; }

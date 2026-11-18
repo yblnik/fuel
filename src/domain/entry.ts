@@ -62,6 +62,7 @@ async function calculateEntry(db: Transaction, input: FoodEntryInput) {
       throw new DomainError('invalid_input', 'Recipe portion weights use the cooked basis.');
     }
     const weight = resolveWeight(input, recipe.cooked_yield_g);
+    if (input.macros) return { ...weight, basis: 'cooked' as const, macros: input.macros };
     let multiplier = input.portion_fraction;
     if (input.grams != null || input.portion_grams != null) {
       if (recipe.cooked_yield_g == null || weight.effective_grams == null) {
@@ -70,7 +71,7 @@ async function calculateEntry(db: Transaction, input: FoodEntryInput) {
       multiplier = weight.effective_grams / recipe.cooked_yield_g;
     }
     return {
-      ...weight, basis: 'cooked' as const, macros: input.macros ?? exactMacros(recipe.macros_per_batch, multiplier!),
+      ...weight, basis: 'cooked' as const, macros: exactMacros(recipe.macros_per_batch, multiplier!),
     };
   }
 

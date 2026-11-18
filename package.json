@@ -8,7 +8,7 @@
   },
   "packageManager": "pnpm@10.34.9",
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json && vite build --config web/vite.config.mjs",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "node --env-file-if-exists=.env dist/db/migrate.js",
     "dev": "tsx watch --env-file-if-exists=.env src/index.ts",
@@ -33,9 +33,12 @@
     "embedded-postgres": "18.6.0-beta.19",
     "eslint": "^10.15.0",
     "get-port": "^7.1.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "tsx": "^4.20.0",
     "typescript": "~5.9.3",
     "typescript-eslint": "^8.73.0",
+    "vite": "8.3.8",
     "vitest": "^5.1.1"
   }
 }

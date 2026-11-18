@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import type { Database } from '../db/connect.js';
 import type { Client } from '../domain/model.js';
+import { createCatalog } from '../domain/catalog.js';
+import { searchFoodsInput } from '../domain/contracts.js';
 import { bodyNoteInput, logWorkoutInput, templateExercise, updateTemplateInput, upsertExerciseInput } from '../domain/training-contracts.js';
 import { createTraining } from '../domain/training.js';
 import { equipmentNames, workoutCodes, workoutStatuses } from '../domain/training-schema.js';
@@ -16,6 +18,12 @@ const nextWorkout = z.object({ next: z.enum(workoutCodes), template: template.ex
 const write = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
 
 const trainingTools = {
+  search_recipes: {
+    description: 'Find recipes by name. Drafts need verified ingredients and yield before automatic nutrition is available.',
+    inputSchema: searchFoodsInput,
+    outputSchema: z.object({ recipes: z.array(z.object({ id: z.uuid(), name: z.string(), draft: z.boolean(), cooked_yield_g: z.number().nullable() })) }),
+    annotations: { ...write, readOnlyHint: true },
+  },
   get_next_workout: {
     description: 'Read the next workout and previous logged sets for its exercises.', inputSchema: z.strictObject({}), outputSchema: nextWorkout,
     annotations: { ...write, readOnlyHint: true },
@@ -42,6 +50,8 @@ const trainingTools = {
 export const privateTools = {
   ...spikeTools,
   ...trainingTools,
+  log_food: { ...spikeTools.log_food, description: 'Log food entries with the amount actually eaten. Use a catalog food, a recipe, or free text. Reuse the same idempotency key when retrying.' },
+  set_preference: { ...spikeTools.set_preference, description: 'Save a JSON preference under a key. Call get_context to read preferences.' },
   get_context: { ...spikeTools.get_context, outputSchema: spikeTools.get_context.outputSchema.extend({ next_workout: nextWorkout }) },
 };
 
@@ -58,6 +68,7 @@ export function privateCatalog() {
 export function callTrainingTool(db: Database, client: Client, name: TrainingTool, input: unknown) {
   const training = createTraining(db, () => new Date());
   switch (name) {
+    case 'search_recipes': return createCatalog(db).searchRecipes(input);
     case 'get_next_workout':
       trainingTools.get_next_workout.inputSchema.parse(input);
       return training.getNextWorkout();
