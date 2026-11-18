@@ -124,6 +124,12 @@ export const ownerSessions = pgTable('owner_sessions', {
   expires_at: timestamp({ withTimezone: true }).notNull(),
 }, (table) => [index('owner_session_expiry').on(table.expires_at)]);
 
+export const ownerUnlock = pgTable('owner_unlock', {
+  id: text().primaryKey(),
+  attempts: integer().notNull(),
+  expires_at: timestamp({ withTimezone: true }).notNull(),
+});
+
 export const mealPlans = pgTable('meal_plans', {
   ...auditFields(),
   date: date().notNull(),

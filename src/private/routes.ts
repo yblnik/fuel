@@ -14,6 +14,8 @@ import { exportFuel } from './export.js';
 import { createDexcom, dexcomSettings, importPersonalGlucose, removePersonalGlucose } from '../glucose/dexcom.js';
 import { parseClarity } from '../glucose/clarity.js';
 import { DomainError } from '../domain/errors.js';
+import { createUnlock, ownerKey } from './unlock.js';
+import { unlockPage } from './unlock-page.js';
 
 const base = 'https://resalecommunity.store/fuel-private';
 const path = '/fuel-private';
@@ -21,8 +23,6 @@ const origin = new URL(base).origin;
 const cookieName = '__Secure-fuel_owner';
 const dexcomCookie = '__Secure-fuel_dexcom';
 const cookie = { path: `${path}/`, secure: true, httpOnly: true, sameSite: 'Strict' as const };
-const sessionAge = 12 * 60 * 60;
-const ownerKey = z.string().regex(/^[a-f0-9]{64}$/);
 const sessionKey = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 const actionNames = new Set(['get_day', 'get_range', 'log_food', 'correct_entry', 'set_entry_status', 'search_foods', 'get_recipe']);
 
@@ -31,7 +31,6 @@ export function privateKeyHash() {
   return stored ? ownerKey.parse(stored) : undefined;
 }
 
-const login = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="${path}/login.css"><title>Fuel</title><main><h1>Fuel</h1><form method="post" action="${path}/login"><label>Fuel access key <input type="password" name="key" required autocomplete="current-password" autocapitalize="none" spellcheck="false"></label> <button>Sign in</button></form></main></html>`;
 const home = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Fuel</title><main><h1>Fuel</h1><p>Your private diary is ready.</p><form method="post" action="${path}/logout"><button>Sign out</button></form></main></html>`;
 const webRoot = new URL('../private-web/', import.meta.url);
 const contentSecurity = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; form-action 'self' https://sandbox-api.dexcom.com https://api.dexcom.com https://api.dexcom.eu https://api.dexcom.jp; frame-ancestors 'none'; base-uri 'none'";
@@ -62,6 +61,7 @@ function openApi(actions = false) {
 
 export function createPrivateRoutes(db: Database, keyHash: string) {
   const app = new Hono();
+  const unlock = createUnlock(db, keyHash);
   const oauth = createOAuth(db, base, 'fuel:personal', { kind: 'owner', keyHash });
   app.route('/oauth', oauth.routes);
   const config = dexcomSettings();
@@ -102,33 +102,39 @@ export function createPrivateRoutes(db: Database, keyHash: string) {
     const key = sessionKey.safeParse(value);
     if (!key.success) return false;
     const [row] = await db.select({ expires: ownerSessions.expires_at }).from(ownerSessions).where(and(
-      eq(ownerSessions.key_hash, hashCredential(key.data)), gt(ownerSessions.expires_at, new Date()),
+      eq(ownerSessions.key_hash, unlock.sessionHash(key.data)), gt(ownerSessions.expires_at, new Date()),
     ));
     return Boolean(row);
   }
 
   app.get('/', async (c) => {
-    if (!await sessionMatches(getCookie(c, cookieName))) return c.html(login);
+    if (!await sessionMatches(getCookie(c, cookieName))) return c.html(unlockPage(path, c.req.header('Accept-Language'), unlock.usesPassword));
     return c.html(await readFile(new URL('index.html', webRoot), 'utf8').catch(() => home));
   });
+  app.get('/unlock', (c) => c.html(unlockPage(path, c.req.header('Accept-Language'), unlock.usesPassword)));
   app.post('/login', bodyLimit({ maxSize: 2_048 }), async (c) => {
-    if (c.req.header('Origin') !== origin) return c.text('Open the private Fuel page and sign in again.', 403);
-    const input = z.strictObject({ key: ownerKey }).safeParse(await c.req.parseBody().catch(() => null));
-    if (!input.success || !credentialMatches(input.data.key, keyHash)) return c.text('Invalid Fuel access key.', 401);
+    if (c.req.header('Origin') !== origin) return c.text('Open Fuel to unlock it.', 403);
+    const input = z.strictObject({ key: z.string() }).safeParse(await c.req.parseBody().catch(() => null));
+    const result = await unlock.verify(input.success ? input.data.key : undefined);
+    if (!result.accepted) {
+      const status = result.retryAfter ? 429 : 401;
+      if (result.retryAfter) c.header('Retry-After', String(result.retryAfter));
+      return c.html(unlockPage(path, c.req.header('Accept-Language'), unlock.usesPassword, status), status);
+    }
     const token = randomBytes(32).toString('base64url');
     const previous = sessionKey.safeParse(getCookie(c, cookieName));
     await db.transaction(async (tx) => {
       await tx.delete(ownerSessions).where(lte(ownerSessions.expires_at, new Date()));
-      if (previous.success) await tx.delete(ownerSessions).where(eq(ownerSessions.key_hash, hashCredential(previous.data)));
-      await tx.insert(ownerSessions).values({ key_hash: hashCredential(token), expires_at: new Date(Date.now() + sessionAge * 1000) });
+      if (previous.success) await tx.delete(ownerSessions).where(eq(ownerSessions.key_hash, unlock.sessionHash(previous.data)));
+      await tx.insert(ownerSessions).values({ key_hash: unlock.sessionHash(token), expires_at: new Date(Date.now() + unlock.maxAge * 1000) });
     });
-    setCookie(c, cookieName, token, { ...cookie, maxAge: sessionAge });
+    setCookie(c, cookieName, token, { ...cookie, maxAge: unlock.maxAge });
     return c.redirect(`${path}/`, 303);
   });
   app.post('/logout', async (c) => {
     if (c.req.header('Origin') !== origin) return c.text('Open Fuel to sign out.', 403);
     const key = sessionKey.safeParse(getCookie(c, cookieName));
-    if (key.success) await db.delete(ownerSessions).where(eq(ownerSessions.key_hash, hashCredential(key.data)));
+    if (key.success) await db.delete(ownerSessions).where(eq(ownerSessions.key_hash, unlock.sessionHash(key.data)));
     setCookie(c, cookieName, '', { ...cookie, maxAge: 0 });
     return c.redirect(`${path}/`, 303);
   });
@@ -173,6 +179,15 @@ export function createPrivateRoutes(db: Database, keyHash: string) {
   });
 
   app.get('/api/openapi.json', (c) => c.json(openApi()));
+  app.get('/api/session', (c) => c.json({ unlocked: true }));
+  app.get('/download/android', async (c) => {
+    if (c.req.header('Authorization')) return c.json({ error: 'Open Fuel to get the Android app.' }, 403);
+    const apk = await readFile('/opt/fuel/mobile/Fuel-Android.apk').catch(() => undefined);
+    if (!apk) return c.notFound();
+    return c.body(new Uint8Array(apk), 200, {
+      'Content-Type': 'application/vnd.android.package-archive', 'Content-Disposition': 'attachment; filename="Fuel-Android.apk"',
+    });
+  });
   app.get('/api/gpt-actions.json', (c) => {
     if (c.req.header('Authorization')) return c.json({ error: 'Open Fuel to download the GPT Actions schema.' }, 403);
     return c.json(openApi(true));

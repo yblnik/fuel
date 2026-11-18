@@ -1,6 +1,8 @@
 # Fuel private diary
 
-Open [Fuel](https://resalecommunity.store/fuel-private/) and enter the owner's access key. Use the browser's add-to-home-screen option to install the web app. Use the Diary, Plan, and Gym tabs for the main workflows. The date and recorded meal times use Europe/Kyiv.
+Open [Fuel](https://resalecommunity.store/fuel-private/) and enter the owner password. Fuel keeps a private device session for up to 14 days. Use **Settings → Lock Fuel** to end that session. Repeated incorrect guesses temporarily block new unlock attempts.
+
+On Android, unlock the site and choose **Settings → Install on Android** to get the signed APK. Open the download to install Fuel. On iPhone, open Fuel in Safari and select **Share → Add to Home Screen**. The Today, Plan, Gym, and Glucose tabs share the same diary. The date and recorded meal times use Europe/Kyiv.
 
 ## Assistant access
 
@@ -27,5 +29,9 @@ The background timer runs a scheduled sync every 30 minutes when configured. Wit
 ## Existing VPS operations
 
 `fuel.service` runs on the shared ResaleCommunity VPS. `deploy/release-vps.sh` builds the pinned commit and manages the service and migrations. The private Nginx snippet routes `/fuel-private/` to the loopback service. Owner key setup requires only its SHA-256 digest on the server.
+
+For owner password setup, derive a 32-byte scrypt verifier from `<password>:<existing owner key SHA-256>` with a fresh 16-byte salt, using Node's default scrypt parameters. Pass `<salt hex>:<digest hex>` on stdin to `deploy/enable-owner-password.sh`. The privately stored owner key remains the approval credential for Claude OAuth. Password changes invalidate existing browser and Android sessions.
+
+The Android app packages the interface locally and uses the private HTTPS API for diary data. From the repository, run `pnpm build` and then use Gradle 8.14 or later with `gradle -p android assembleRelease` and Android SDK 36. Set `FUEL_ANDROID_STORE` and `FUEL_ANDROID_STORE_PASSWORD` for a signed release with the `fuel` key alias. Keep the signing key for future sideloaded updates. The signed APK is served from `/opt/fuel/mobile/Fuel-Android.apk` after owner unlock.
 
 `fuel-backup.timer` runs nightly around 03:20 Kyiv time. The archive stays on the VPS in the root-only `/var/lib/fuel-backup` directory. Files older than 14 days are pruned after a successful dump. A full restore uses `pg_restore` to an isolated database. Session and provider credentials are excluded. `fuel-health.timer` checks PostgreSQL, the public sign-in page and anonymous API denial every five minutes. Inspect failures with `journalctl -u fuel-health.service -u fuel-backup.service -u fuel-dexcom.service`.

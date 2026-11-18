@@ -43,6 +43,13 @@
       "when": 1795026054040,
       "tag": "0005_glucose_and_dexcom",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1795027714863,
+      "tag": "0006_owner_password_throttle",
+      "breakpoints": true
     }
   ]
 }

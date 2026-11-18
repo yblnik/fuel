@@ -2,8 +2,11 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './style.css';
 import { GlucosePanel, glucoseLabels } from './glucose.jsx';
+import { Icon, Sheet } from './ui.jsx';
 
 const base = '/fuel-private';
+const native = document.documentElement.hasAttribute('data-native');
+const tabs = ['diary','plan','gym','glucose'];
 const timeZone = 'Europe/Kyiv';
 const nutrients = ['carbs', 'protein', 'fat', 'kcal'];
 const slots = ['breakfast','school_1','school_2','lunch','snack','dinner','dessert','other'];
@@ -12,10 +15,10 @@ const labels = {
   diary:['Diary','Щоденник'], plan:['Plan','План'], gym:['Gym','Зал'], today:['Today','Сьогодні'],
   date:['Date','Дата'], prev:['Previous day','Попередній день'], next:['Next day','Наступний день'],
   add:['Log food','Записати їжу'], addPlan:['Plan a meal','Запланувати прийом їжі'],
-  save:['Save','Зберегти'], cancel:['Cancel','Скасувати'], edit:['Edit','Редагувати'], logout:['Sign out','Вийти'],
+  save:['Save','Зберегти'], cancel:['Cancel','Скасувати'], edit:['Edit','Редагувати'], logout:['Lock Fuel','Заблокувати Fuel'],
   retry:['Retry','Повторити'], loading:['Loading…','Завантаження…'], failed:['Could not save or load data.','Не вдалося зберегти або завантажити дані.'],
   saved:['Saved','Збережено'], duplicate:['Saved. Check the similar entry.','Збережено. Перевірте схожий запис.'],
-  unauthorized:['Session expired.','Сеанс завершився.'], login:['Sign in','Увійти'],
+  unauthorized:['Fuel is locked.','Fuel заблоковано.'], login:['Unlock','Відкрити'],
   totals:['Daily totals','Підсумок дня'], carbs:['Carbs','Вуглеводи'], protein:['Protein','Білки'], fat:['Fat','Жири'],
   kcal:['Energy','Енергія'], gram:['g','г'], kcalUnit:['kcal','ккал'], subtotal:['Known subtotal','Відома сума'],
   empty:['No entries for this date.','За цю дату немає записів.'], note:['Note','Примітка'], meal:['Meal','Прийом їжі'],
@@ -34,10 +37,17 @@ const labels = {
   finish:['Save workout','Зберегти тренування'], skip:['Skip workout','Пропустити тренування'],
   export:['Export','Експорт'], undo:['Undo last diary change','Скасувати останню зміну'], undoConfirm:['Undo the last diary change?','Скасувати останню зміну в щоденнику?'],
   nothingToUndo:['No diary change to undo.','Немає змін, які можна скасувати.'],
+  meals:['Meals','Прийоми їжі'], firstMeal:['Log your first meal','Записати перший прийом їжі'],
+  settings:['Settings','Налаштування'], language:['Language','Мова'], downloads:['Data and downloads','Дані й завантаження'],
+  installAndroid:['Install on Android','Встановити на Android'], installIphone:['Add to iPhone Home Screen','Додати на початковий екран iPhone'],
+  iphoneSteps:['In Safari, tap Share, then Add to Home Screen.','У Safari натисніть «Поділитися», потім «На початковий екран».'],
+  refresh:['Refresh','Оновити'], offline:['Connect to the internet to open Fuel.','Підключіться до інтернету, щоб відкрити Fuel.'],
+  overview:['Nutrition','Харчування'], exerciseCount:['exercises','вправ'], quickAdd:['Quick add','Швидкий запис'],
 };
 const dateNow = () => new Intl.DateTimeFormat('sv-SE',{timeZone,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 const shift = (date, days) => new Date(Date.parse(date) + days * 86400000).toISOString().slice(0,10);
 const dateText = (date, lang) => new Intl.DateTimeFormat(lang,{timeZone:'UTC',weekday:'short',month:'short',day:'numeric'}).format(new Date(date));
+const fullDate = (date, lang) => new Intl.DateTimeFormat(lang,{timeZone:'UTC',weekday:'long',month:'long',day:'numeric'}).format(new Date(date));
 const timeText = (date) => date ? new Intl.DateTimeFormat('en-GB',{timeZone,hour:'2-digit',minute:'2-digit'}).format(new Date(date)) : '';
 function timestamp(day, time) {
   if (!time) return null;
@@ -75,23 +85,32 @@ function useRead(tool, input, revision) {
   return state.key === key ? state : {};
 }
 function Read({ state,t,reload,children }) {
-  if (state.error?.status === 401) return <p role="alert">{t('unauthorized')} <a href={base+'/'}>{t('login')}</a></p>;
-  if (state.error) return <p role="alert">{t('failed')} <button className="plain" onClick={reload}>{t('retry')}</button></p>;
-  return state.data ? children(state.data) : <p role="status">{t('loading')}</p>;
+  if (state.error?.status === 401) return <div className="panel state-panel" role="alert">{t('unauthorized')} <a href={base+'/unlock'}>{t('login')}</a></div>;
+  if (state.error) return <div className="panel state-panel" role="alert">{t('failed')} <button className="plain" onClick={reload}>{t('retry')}</button></div>;
+  return state.data ? children(state.data) : <div className="panel state-panel" role="status"><span className="loader" />{t('loading')}</div>;
 }
-function DayPicker({date,setDate,t,lang}) {
-  return <div className="dates">
-    <button className="icon" aria-label={t('prev')} onClick={() => setDate(shift(date,-1))}>‹</button>
-    <label><span>{date === dateNow() ? t('today') : dateText(date,lang)}</span><input type="date" value={date} aria-label={t('date')}
-      onChange={e => {if (e.target.value) setDate(e.target.value);}} /></label>
-    <button className="icon" aria-label={t('next')} onClick={() => setDate(shift(date,1))}>›</button>
+function DayPicker({date,setDate,t,lang,week=false}) {
+  const today = dateNow();
+  const start = shift(date,-((new Date(date).getUTCDay()+6)%7));
+  const weekday = new Intl.DateTimeFormat(lang,{timeZone:'UTC',weekday:'short'});
+  return <div className="calendar">
+    <div className="dates">
+      <button className="icon" aria-label={t('prev')} onClick={() => setDate(shift(date,-1))}><Icon name="left" size={18} /></button>
+      <label className="date-select"><Icon name="plan" size={18} /><span>{dateText(date,lang)}</span><input type="date" value={date} aria-label={t('date')}
+        onChange={e => {if (e.target.value) setDate(e.target.value);}} /></label>
+      <button className="icon" aria-label={t('next')} onClick={() => setDate(shift(date,1))}><Icon name="right" size={18} /></button>
+    </div>
+    {week && <div className="date-strip">{Array.from({length:7},(_,i)=>shift(start,i)).map(day=><button
+      key={day} className={day===today?'is-today':''} aria-pressed={day===date} aria-label={fullDate(day,lang)} onClick={()=>setDate(day)}>
+      <span>{weekday.format(new Date(day))}</span><strong>{new Date(day).getUTCDate()}</strong>
+    </button>)}</div>}
   </div>;
 }
 function Slot({t,value,onChange}) {
   return <label>{t('meal')}<select value={value} onChange={e=>onChange(e.target.value)}>
     {slots.map(key=><option key={key} value={key}>{t(key)}</option>)}</select></label>;
 }
-function FoodForm({ entry,date,t,plan,close,write }) {
+function FoodForm({ entry,date,t,plan,close,write,busy,message }) {
   const [name,setName] = useState(entry?.display_name ?? entry?.free_text ?? '');
   const [choice,choose] = useState(null);
   const [results,show] = useState([]);
@@ -131,11 +150,12 @@ function FoodForm({ entry,date,t,plan,close,write }) {
     if (signature !== retry.current?.signature) retry.current = {signature,key:crypto.randomUUID()};
     write('log_food',{idempotency_key:retry.current.key,entries:[payload]},close);
   }
-  return <form className="panel editor" onSubmit={save}>
-    <h2>{t(entry ? 'edit' : plan ? 'addPlan' : 'add')}</h2>
+  return <form className="editor sheet-form" onSubmit={save}>
     {entry ? <strong>{name}</strong> : <>
-      <label>{t('name')}<input value={name} placeholder={t('search')} maxLength="200" required
-        onChange={e=>{setName(e.target.value);choose(null);show([]);setError(false);}} /></label>
+      <label>{t('name')}<span className="search-input"><Icon name="search" size={19} />
+        <input value={name} placeholder={t('search')} maxLength="200" required
+          onChange={e=>{setName(e.target.value);choose(null);show([]);setError(false);}} />
+      </span></label>
       {!!results.length && <ul className="choices">{results.map(row=><li key={row.type+row.id}><button type="button" onClick={()=>{
         choose(row);setName(row.name);show([]);setError(false);
       }}>{row.name}{row.draft ? ' · '+t('draft') : ''}</button></li>)}</ul>}
@@ -150,10 +170,11 @@ function FoodForm({ entry,date,t,plan,close,write }) {
           {(entry ? ['eaten','pending','planned','skipped','partially_eaten'] : ['eaten','pending']).map(key=><option key={key} value={key}>{t(key)}</option>)}
         </select></label></>}
     </div>
-    {manual && <fieldset><legend>{t('estimate')}</legend><div className="fields">{nutrients.map(key=><label key={key}>{t(key)}
+    {manual && <details className="extra-fields"><summary>{t('estimate')}</summary><div className="fields">{nutrients.map(key=><label key={key}>{t(key)}
       <input type="number" min="0" max="10000000" step="any" inputMode="decimal" value={values[key] ?? ''} onChange={e=>setValues({...values,[key]:e.target.value})} />
-    </label>)}</div></fieldset>}
-    <div className="actions"><button>{t('save')}</button><button type="button" className="secondary" onClick={close}>{t('cancel')}</button></div>
+    </label>)}</div></details>}
+    {message?.error && <p className="form-error" role="alert">{t(message.key)}</p>}
+    <div className="sheet-footer"><button disabled={busy}>{t('save')}</button></div>
   </form>;
 }
 function Entry({ row,t,lang,date,write,edit }) {
@@ -162,48 +183,58 @@ function Entry({ row,t,lang,date,write,edit }) {
     entry_id:row.id,status,portion_fraction,eaten_at:status !== 'skipped' && date === dateNow() ? new Date().toISOString() : undefined,
   },()=>setPartial(false));
   return <li className="entry">
-    <div className="between"><div><strong>{row.display_name ?? row.free_text}</strong>
-      <div className="muted">{row.effective_grams == null ? '' : row.effective_grams+' '+t('gram')+' · '}{t(row.status)}
-        {row.eaten_at ? ' · '+timeText(row.eaten_at) : ''}</div></div>
-      <div className="carbs"><strong>{macro(row.macros.carbs,lang,t('gram'))}</strong><small>{t('carbs')}</small></div></div>
+    <div className="entry-line"><div className="entry-description"><strong>{row.display_name ?? row.free_text}</strong>
+      <div className="muted">{[row.effective_grams == null ? null : row.effective_grams+' '+t('gram'),
+        row.eaten_at ? timeText(row.eaten_at) : null,row.status==='eaten' ? null : t(row.status)].filter(Boolean).join(' · ')}</div></div>
+      <div className="carbs"><strong>{macro(row.macros.carbs,lang,t('gram'))}</strong><small>{t('carbs')}</small></div>
+      <button className="icon entry-edit" aria-label={t('edit')} onClick={()=>edit(row)}><Icon name="edit" size={17} /></button></div>
     {row.note && <details><summary>{t('note')}</summary><p>{row.note}</p></details>}
-    <div className="actions compact">
-      {['pending','planned'].includes(row.status) && <>
+    {['pending','planned'].includes(row.status) && <div className="actions compact">
         <button className="secondary" onClick={()=>resolve('eaten')}>{t('eaten')}</button>
         <button className="secondary" onClick={()=>resolve('skipped')}>{t('skipped')}</button>
-        <button className="secondary" onClick={()=>setPartial(!partial)}>{t('partially_eaten')}</button></>}
-      <button className="plain" onClick={()=>edit(row)}>{t('edit')}</button>
-    </div>
+        <button className="secondary" onClick={()=>setPartial(!partial)}>{t('partially_eaten')}</button>
+    </div>}
     {partial && <form className="actions compact" onSubmit={e=>{
       e.preventDefault();resolve('partially_eaten',Number(new FormData(e.currentTarget).get('percent'))/100);
     }}><label>{t('percent')}<input name="percent" type="number" min="1" max="99" defaultValue="50" required /></label><button>{t('resolve')}</button></form>}
   </li>;
 }
+function Nutrition({ day, t, lang }) {
+  const carbs = day.totals.carbs;
+  return <section className="totals" aria-label={t('totals')}>
+    <div className="hero-top"><div>
+      <h2>{t('carbs')}</h2>
+      <strong className="hero-value">{macro(carbs,lang)}{carbs.min!=null && <small>{t('gram')}</small>}</strong>
+      {!!carbs.known_subtotal && <p className="hero-subtotal">{t('subtotal')} {macro(carbs.known_subtotal,lang,t('gram'))}</p>}
+    </div><span className="hero-icon"><Icon name="meal" size={25} /></span></div>
+    <div className="totals-grid">{['kcal','protein','fat'].map(key=><div key={key}>
+      <span>{t(key)}</span><strong>{macro(day.totals[key],lang,t(key==='kcal'?'kcalUnit':'gram'))}</strong>
+      {!!day.totals[key]?.known_subtotal && <small>{t('subtotal')} {macro(day.totals[key].known_subtotal,lang)}</small>}
+    </div>)}</div>
+  </section>;
+}
 function Diary(props) {
-  const {date,setDate,lang,t,revision,reload} = props;
+  const {date,setDate,lang,t,revision,reload,edit} = props;
   const state = useRead('get_day',{date},revision);
   const context = useRead('get_context',{},revision);
-  const [editor,edit] = useState(null);
   const pending = [...new Set(context.data?.pending.map(item=>item.date) ?? [])].filter(day=>day!==date);
   return <>
-    <div className="between section-top"><h1>{t('diary')}</h1><button onClick={()=>edit({})}>+ {t('add')}</button></div>
-    <DayPicker {...props} />
-    {editor && <FoodForm {...props} entry={editor.id ? editor : null} close={()=>edit(null)} />}
+    <div className="section-top"><h1>{date===dateNow() ? t('today') : t('diary')}</h1><p>{fullDate(date,lang)}</p></div>
+    <DayPicker {...props} week />
     <Read state={state} t={t} reload={reload}>{day=><>
-      <section className="totals"><h2>{t('totals')}</h2><div className="totals-grid">{nutrients.map(key=><div key={key}>
-        <span>{t(key)}</span><strong>{macro(day.totals[key],lang,t(key==='kcal'?'kcalUnit':'gram'))}</strong>
-        {!!day.totals[key]?.known_subtotal && <small>{t('subtotal')} {macro(day.totals[key].known_subtotal,lang)}</small>}
-      </div>)}</div></section>
-      <GlucosePanel {...props} day={day} useRead={useRead} timestamp={timestamp} />
-      {!!pending.length && <aside className="panel"><strong>{t('pendingReview')}</strong><div className="actions">
-        {pending.map(key=><button className="secondary" key={key} onClick={()=>setDate(key)}>{dateText(key,lang)}</button>)}
-      </div></aside>}
-      {day.note && <p className="panel">{day.note}</p>}
-      {!day.slots.length && <p className="panel muted">{t('empty')}</p>}
+      <Nutrition day={day} t={t} lang={lang} />
+      <h2 className="section-label">{t('meals')}</h2>
+      {day.note && <div className="panel day-note"><Icon name="note" size={19} /><p>{day.note}</p></div>}
+      {!day.slots.length && <div className="panel empty-state"><span className="meal-icon"><Icon name="meal" /></span>
+        <p>{t('empty')}</p><button className="secondary" onClick={()=>edit(null)}>{t('firstMeal')}</button></div>}
       {day.slots.map(group=><section className="panel meal" key={group.slot}>
-        <header className="between"><h2>{t(group.slot)}</h2><span>{macro(group.totals.carbs,lang,t('gram'))} · {t('carbs')}</span></header>
-        <ul>{group.entries.map(row=><Entry key={row.id} row={row} {...props} edit={item=>{edit(item);window.scrollTo({top:0});}} />)}</ul>
+        <header className="between"><div className="meal-heading"><span className="meal-icon"><Icon name="meal" size={18} /></span><h2>{t(group.slot)}</h2></div>
+          <span className="meal-total">{macro(group.totals.carbs,lang,t('gram'))}</span></header>
+        <ul>{group.entries.map(row=><Entry key={row.id} row={row} {...props} />)}</ul>
       </section>)}
+      {!!pending.length && <details className="panel pending-card"><summary><Icon name="clock" size={18} />{t('pendingReview')}</summary><div className="actions compact">
+        {pending.map(key=><button className="secondary" key={key} onClick={()=>setDate(key)}>{dateText(key,lang)}</button>)}
+      </div></details>}
     </>}</Read>
   </>;
 }
@@ -217,16 +248,14 @@ function Move({item,t,move,close}) {
   </form>;
 }
 function Plan(props) {
-  const {date,t,lang,revision,reload,write} = props;
+  const {date,t,lang,revision,reload,write,edit} = props;
   const state = useRead('get_plan',{start:date,end:shift(date,6)},revision);
-  const [editor,edit] = useState(false);
   const [moving,setMoving] = useState(null);
   const [dragged,drag] = useState(null);
   const move = (id,date,slot,close) => write('plan_meals',{operation:{action:'move',id,date,slot}},close);
   return <>
-    <div className="between section-top"><h1>{t('plan')}</h1><button onClick={()=>edit(true)}>+ {t('addPlan')}</button></div>
-    <DayPicker {...props} />
-    {editor && <FoodForm {...props} plan close={()=>edit(false)} />}
+    <div className="between section-top"><h1>{t('plan')}</h1><button className="secondary" onClick={()=>edit(null,true)}><Icon name="plus" size={17} /> {t('addPlan')}</button></div>
+    <DayPicker {...props} week />
     <Read state={state} t={t} reload={reload}>{plan=><>
       {!!plan.items.length && <p className="muted">{t('drag')}</p>}
       {Array.from({length:7},(_,i)=>shift(date,i)).map(day=>{
@@ -264,14 +293,16 @@ function Workout({template,date,t,write}) {
     write('log_workout',{...payload,idempotency_key:retry.current.key},()=>{setSets({});note('');setStarted('');});
   }
   return <form onSubmit={e=>{e.preventDefault();submit('done');}}>
-    <div className="panel between"><h2>{t('workout')} {template.code}</h2><span className="muted">{t('version')} {template.version}</span></div>
+    <div className="totals workout-banner between"><div><h2>{t('workout')} {template.code}</h2><p>{template.exercises.length} {t('exerciseCount')}</p></div><span className="hero-icon"><Icon name="gym" size={27} /></span></div>
     {template.exercises.map(exercise=>{
       const {exercise_id:id,last_sets:last} = exercise;
       const timed = exercise.seconds_min!=null;
       const field = timed ? 'seconds':'reps';
       const target = timed ? [exercise.seconds_min,exercise.seconds_max] : [exercise.rep_min,exercise.rep_max];
       return <details className="panel exercise" key={id}>
-        <summary><strong>{exercise.name}</strong><span>{exercise.sets} × {target.join('–')} {t(timed?'sec':'reps')}{exercise.per_side?' · '+t('side'):''}</span></summary>
+        <summary><span className="meal-icon"><Icon name="gym" size={18} /></span><div><strong>{exercise.name}</strong>
+          <small>{exercise.sets} × {target.join('–')} {t(timed?'sec':'reps')}{exercise.per_side?' · '+t('side'):''}</small></div>
+          <Icon name="right" size={18} /></summary>
         {exercise.notes && <p>{exercise.notes}</p>}
         <p className="muted">{t('previous')} · {last.length ? last.map(row=>[
           row.weight_kg==null ? '' : row.weight_kg+' '+t('kg'),row.reps==null ? row.seconds+' '+t('sec') : row.reps+' '+t('reps'),
@@ -301,17 +332,59 @@ function Gym(props) {
     <Read state={state} t={t} reload={reload}>{data=>data.template
       ? <Workout {...props} key={date+data.template.id} template={data.template} /> : <p className="panel">{t('noWorkout')}</p>}</Read></>;
 }
+function Glucose(props) {
+  const {date,t,revision,reload} = props;
+  const state = useRead('get_day',{date},revision);
+  return <><div className="section-top"><h1>{t('glucose')}</h1></div><DayPicker {...props} />
+    <Read state={state} t={t} reload={reload}>{day=><GlucosePanel {...props} day={day} useRead={useRead} timestamp={timestamp} />}</Read></>;
+}
+function Settings({lang,setLang,t,write}) {
+  const iphone = /iPhone|iPad/.test(navigator.userAgent) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
+  return <>
+    <div className="section-top"><h1>{t('settings')}</h1></div>
+    <section className="panel settings-card">
+      <h2>{t('language')}</h2>
+      <div className="language-pick">{[['en','English'],['uk','Українська']].map(([id,name])=>
+        <button key={id} lang={id} aria-pressed={lang===id} onClick={()=>setLang(id)}>{name}</button>)}</div>
+    </section>
+    <section className="panel settings-card">
+      <h2>{t('downloads')}</h2>
+      <a href={base+'/api/export?format=json'}><Icon name="download" size={20} />{t('export')} JSON</a>
+      <a href={base+'/api/export?format=csv'}><Icon name="download" size={20} />{t('export')} CSV</a>
+      {!native && !iphone && <a href={base+'/download/android'}><Icon name="download" size={20} />{t('installAndroid')}</a>}
+      {!native && iphone && <details><summary>{t('installIphone')}</summary><p>{t('iphoneSteps')}</p></details>}
+    </section>
+    <section className="panel settings-card">
+      <button className="row-button" onClick={()=>{
+        if (window.confirm(t('undoConfirm'))) write('undo_last',{idempotency_key:crypto.randomUUID()});
+      }}><Icon name="undo" size={20} />{t('undo')}</button>
+      <form method="post" action={base+'/logout'}><button className="row-button"><Icon name="lock" size={20} />{t('logout')}</button></form>
+    </section>
+  </>;
+}
+function currentTab() {
+  const hash = window.location.hash.slice(1);
+  return [...tabs,'settings'].includes(hash) ? hash : window.location.search.includes('dexcom=') ? 'glucose' : 'diary';
+}
 function App() {
   const [lang,setLang] = useState(()=>localStorage.getItem('fuel-language')==='uk'?'uk':'en');
-  const [tab,setTab] = useState('diary');
+  const [tab,setTab] = useState(currentTab);
   const [date,setDate] = useState(dateNow);
   const [revision,rev] = useState(0);
   const [message,notify] = useState(null);
   const [busy,setBusy] = useState(false);
+  const [editor,setEditor] = useState(null);
   const lock = useRef(false);
   const t = key => labels[key]?.[lang==='uk'?1:0] ?? key;
   const reload = () => rev(value=>value+1);
   useEffect(()=>{localStorage.setItem('fuel-language',lang);document.documentElement.lang=lang;},[lang]);
+  useEffect(()=>{
+    const update = () => {setTab(currentTab());setEditor(null);};
+    const checkPage = event => {if (event.persisted) window.location.reload();};
+    window.addEventListener('popstate',update);
+    window.addEventListener('pageshow',checkPage);
+    return ()=>{window.removeEventListener('popstate',update);window.removeEventListener('pageshow',checkPage);};
+  },[]);
   useEffect(()=>{
     if (!message || message.error) return;
     const timer = setTimeout(()=>notify(null),3000);
@@ -328,28 +401,56 @@ function App() {
       notify({key:error.status===401?'unauthorized':'failed',error:true});
     } finally {lock.current=false;setBusy(false);}
   }
-  const page = {diary:Diary,plan:Plan,gym:Gym}[tab];
+  const edit = (entry,plan=false) => {notify(null);setEditor({entry,plan});};
+  function selectTab(key) {
+    if (tab===key) return;
+    window.history.pushState(null,'','#'+key);
+    setTab(key);notify(null);setEditor(null);window.scrollTo({top:0});
+  }
+  const page = {diary:Diary,plan:Plan,gym:Gym,glucose:Glucose,settings:Settings}[tab];
+  const shared = {date,setDate,lang,setLang,t,revision,reload,write,edit};
   return <>
     <header className="masthead"><div className="shell between">
-      <a href={base+'/'} className="brand">Fuel<span>.</span></a><div className="actions">
-        <button className="language" onClick={()=>setLang(lang==='en'?'uk':'en')}>{lang==='en'?'UA':'EN'}</button>
-        <form method="post" action={base+'/logout'}><button className="sign-out">{t('logout')}</button></form>
-      </div></div></header>
+      <button className="brand" onClick={()=>selectTab('diary')}><img src={base+'/icons/fuel-192.png'} width="34" height="34" alt="" /> Fuel</button>
+      <button className="icon settings-button" aria-label={t('settings')} aria-current={tab==='settings'?'page':undefined} onClick={()=>selectTab('settings')}><Icon name="settings" /></button>
+    </div></header>
     <main className="shell" aria-busy={busy}>
-      {React.createElement(page,{key:date,date,setDate,lang,t,revision,reload,write})}
-      {tab==='diary' && <footer className="actions panel">
-        <button className="plain" onClick={()=>{
-          if (window.confirm(t('undoConfirm'))) write('undo_last',{idempotency_key:crypto.randomUUID()});
-        }}>{t('undo')}</button>
-        <a href={base+'/api/export?format=json'}>{t('export')} JSON</a><a href={base+'/api/export?format=csv'}>CSV</a>
-      </footer>}
+      {React.createElement(page,{key:date,...shared})}
     </main>
-    {message && <div className={'toast'+(message.error?' error':'')} role={message.error?'alert':'status'}>{t(message.key)}
-      {message.key==='unauthorized' && <> <a href={base+'/'}>{t('login')}</a></>}</div>}
-    <nav aria-label={t('diary')}><div className="shell nav-inner">{['diary','plan','gym'].map(key=><button key={key}
-      aria-current={tab===key?'page':undefined} onClick={()=>{setTab(key);notify(null);window.scrollTo({top:0});}}>{t(key)}</button>)}</div></nav>
+    {editor && <Sheet title={t(editor.entry?'edit':editor.plan?'addPlan':'add')} t={t} close={()=>setEditor(null)}>
+      <FoodForm {...shared} {...editor} close={()=>setEditor(null)} busy={busy} message={message} />
+    </Sheet>}
+    {message && !editor && <div className={'toast'+(message.error?' error':'')} role={message.error?'alert':'status'}>{t(message.key)}
+      {message.key==='unauthorized' && <> <a href={base+'/unlock'}>{t('login')}</a></>}</div>}
+    <nav className="bottom-bar" aria-label="Fuel"><div className="shell nav-inner">
+      {['diary','plan','add','gym','glucose'].map(key=>key==='add'
+        ? <button key={key} className="quick-add" aria-label={t('quickAdd')} onClick={()=>edit(null,tab==='plan')}><Icon name="plus" size={28} /></button>
+        : <button key={key} aria-current={tab===key?'page':undefined} onClick={()=>selectTab(key)}>
+          <span><Icon name={key} /></span>{t(key==='diary'?'today':key)}
+        </button>)}
+    </div></nav>
   </>;
 }
 
-createRoot(document.getElementById('root')).render(<App />);
-if ('serviceWorker' in navigator) navigator.serviceWorker.register(base+'/sw.js').catch(()=>{});
+function NativeBoot() {
+  const [state,setState] = useState('loading');
+  const [retry,refresh] = useState(0);
+  const uk = navigator.language.startsWith('uk');
+  useEffect(()=>{
+    const controller = new AbortController();
+    fetch(base+'/api/session',{signal:controller.signal,cache:'no-store'}).then(response=>{
+      if (response.status===401) window.location.replace(base+'/unlock');
+      else setState(response.ok?'open':'offline');
+    }).catch(error=>{if (error.name!=='AbortError') setState('offline');});
+    return ()=>controller.abort();
+  },[retry]);
+  if (state==='open') return <App />;
+  return <main className="launch-screen"><img src={base+'/icons/fuel-192.png'} width="64" height="64" alt="Fuel" />
+    {state==='offline' ? <><p role="alert">{labels.offline[Number(uk)]}</p>
+      <button onClick={()=>{setState('loading');refresh(value=>value+1);}}>{labels.retry[Number(uk)]}</button></>
+      : <p role="status">{labels.loading[Number(uk)]}</p>}
+  </main>;
+}
+
+createRoot(document.getElementById('root')).render(native ? <NativeBoot /> : <App />);
+if (!native && 'serviceWorker' in navigator) navigator.serviceWorker.register(base+'/sw.js').catch(()=>{});

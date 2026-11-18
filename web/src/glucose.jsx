@@ -96,7 +96,6 @@ export function GlucosePanel({ day, date, revision, t, useRead, reload, write, t
   const end = Date.parse(timestamp(nextDay(date),'00:00'));
   const callbackStatus = new URLSearchParams(window.location.search).get('dexcom');
   return <section className="panel glucose">
-    <h2>{t('glucose')}</h2>
     {state.error && <p role="alert">{t('failed')}</p>}
     {state.data && !points.length && <p className="muted">{t('glucoseEmpty')}</p>}
     {!!points.length && <>

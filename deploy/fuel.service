@@ -12,6 +12,7 @@ Environment=NODE_ENV=production
 EnvironmentFile=/etc/fuel/fuel.env
 EnvironmentFile=-/etc/fuel/spike.env
 EnvironmentFile=-/etc/fuel/private.env
+EnvironmentFile=-/etc/fuel/unlock.env
 EnvironmentFile=-/etc/fuel/dexcom.env
 EnvironmentFile=-/etc/fuel/gpt-actions.env
 ExecStartPre=/usr/bin/node dist/db/migrate.js

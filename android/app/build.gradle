@@ -1,0 +1,67 @@
+plugins {
+    id "com.android.application" version "8.13.2"
+}
+
+def deliveryStore = providers.environmentVariable("FUEL_ANDROID_STORE")
+def deliveryPassword = providers.environmentVariable("FUEL_ANDROID_STORE_PASSWORD")
+def packagedUi = layout.buildDirectory.dir("generated/fuelAssets")
+
+android {
+    namespace "app.fuel.diary"
+    compileSdk 36
+
+    defaultConfig {
+        applicationId "app.fuel.diary"
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName "1.0.0"
+    }
+
+    signingConfigs {
+        if (deliveryStore.isPresent() && deliveryPassword.isPresent()) {
+            release {
+                storeFile file(deliveryStore.get())
+                storePassword deliveryPassword.get()
+                keyAlias "fuel"
+                keyPassword deliveryPassword.get()
+            }
+        }
+    }
+    buildTypes {
+        release {
+            signingConfig signingConfigs.findByName("release")
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    sourceSets.main.assets.srcDir(packagedUi)
+    sourceSets.main.res.srcDir(layout.buildDirectory.dir("generated/fuelRes"))
+}
+
+def bundleFuel = tasks.register("bundleFuel", Sync) {
+    from("../../dist/private-web") {
+        exclude "sw.js", "manifest.webmanifest"
+        filesMatching("index.html") {
+            filter { line -> line.replace("<html lang=\"en\">", "<html lang=\"en\" data-native>") }
+        }
+    }
+    into(packagedUi)
+    doFirst {
+        if (!file("../../dist/private-web/index.html").isFile()) {
+            throw new GradleException("Run pnpm build in the Fuel repository first.")
+        }
+    }
+}
+
+def copyIcon = tasks.register("copyFuelIcon", Copy) {
+    from("../../web/public/icons/fuel-192.png")
+    into(layout.buildDirectory.dir("generated/fuelRes/mipmap-xxxhdpi"))
+    rename { "ic_fuel.png" }
+}
+
+tasks.named("preBuild") {
+    dependsOn(bundleFuel, copyIcon)
+}

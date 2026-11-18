@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomUUID, scryptSync } from 'node:crypto';
 import { serve } from '@hono/node-server';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -9,7 +9,7 @@ import { sql } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import EmbeddedPostgres from 'embedded-postgres';
 import getPort from 'get-port';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { output } from 'zod';
 import { createApp } from '../src/app.js';
 import { connect } from '../src/db/connect.js';
@@ -77,7 +77,7 @@ afterAll(async () => {
 beforeEach(async () => {
   const clearDiary = sql`truncate events, food_entries, recipes, foods, profile_kv, meal_plans,
     grocery_items, grocery_lists, handoff_notes, day_notes, exercises, workout_templates, rotation_state,
-    workout_sessions, set_logs, body_notes, owner_sessions, glucose_readings, dexcom_connections`;
+    workout_sessions, set_logs, body_notes, owner_sessions, owner_unlock, glucose_readings, dexcom_connections`;
   await Promise.all([connection.db.execute(clearDiary), spikeConnection.db.execute(clearDiary)]);
 });
 
@@ -538,6 +538,43 @@ describe('food diary on PostgreSQL', () => {
     const logout = await app.request(`${prefix}/logout`, { method: 'POST', headers: { Origin: origin, Cookie: header } });
     expect(logout.status).toBe(303);
     expect((await app.request(`${prefix}/api/tools`, { headers: { Cookie: header } })).status).toBe(401);
+  });
+
+  it('uses a password-only owner screen and persists throttling across process restarts', async () => {
+    const key = 'a'.repeat(64);
+    const pepper = createHash('sha256').update(key).digest('hex');
+    const salt = Buffer.alloc(16, 7);
+    const password = '481652';
+    const digest = scryptSync(`${password}:${pepper}`, salt, 32);
+    const login = (app: ReturnType<typeof createApp>, key: string) => app.request('/personal/login', {
+      method: 'POST', headers: { Origin: 'https://resalecommunity.store' }, body: new URLSearchParams({ key }),
+    });
+    const previousApp = createApp(connection.db, undefined, pepper);
+    const earlier = (await login(previousApp, key)).headers.get('Set-Cookie')!.split(';')[0]!;
+    vi.stubEnv('FUEL_OWNER_PASSWORD_HASH', `${salt.toString('hex')}:${digest.toString('hex')}`);
+    try {
+      const app = createApp(connection.db, undefined, pepper);
+      const page = await (await app.request('/personal/unlock')).text();
+      expect(page).toContain('inputmode="numeric"');
+      expect(page).not.toContain('Fuel access key');
+      expect((await app.request('/personal/api/session', { headers: { Cookie: earlier } })).status).toBe(401);
+      expect((await app.request('/personal/download/android')).status).toBe(401);
+      expect((await login(app, key)).status).toBe(401);
+      const opened = await login(app, password);
+      expect(opened.status).toBe(303);
+      expect(opened.headers.get('Set-Cookie')).toContain('Max-Age=1209600');
+      const cookie = opened.headers.get('Set-Cookie')!.split(';')[0]!;
+      expect((await app.request('/personal/api/session', { headers: { Cookie: cookie } })).status).toBe(200);
+      for (let attempt = 0; attempt < 4; attempt++) expect((await login(app, '627411')).status).toBe(401);
+      const throttled = await login(app, '627411');
+      expect(throttled.status).toBe(429);
+      expect(Number(throttled.headers.get('Retry-After'))).toBeGreaterThan(0);
+      const restart = createApp(connection.db, undefined, pepper);
+      expect((await login(restart, password)).status).toBe(429);
+      expect((await restart.request('/personal/api/session', { headers: { Cookie: cookie } })).status).toBe(200);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('advances the training rotation and keeps the workout version and last logged sets', async () => {
