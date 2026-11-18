@@ -273,4 +273,62 @@ describe('food diary on PostgreSQL', () => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
+
+  it('requires private owner approval and completes Claude OAuth with PKCE', async () => {
+    const bridge = randomUUID();
+    const digest = (token: string) => createHash('sha256').update(token).digest('hex');
+    const approvalUrl = 'https://fuel-connector.example/claude-approval';
+    const app = createApp(connection.db, { db: spikeConnection.db, claudeHash: digest(randomUUID()), chatgptHash: digest(bridge), approvalUrl });
+    const oauth = '/test/oauth';
+    const callback = 'https://claude.ai/api/mcp/auth_callback';
+    const resource = 'https://resalecommunity.store/fuel-test/mcp';
+    const json = (payload: unknown, auth?: string) => ({ method: 'POST', body: JSON.stringify(payload), headers: {
+      'Content-Type': 'application/json', ...(auth ? { Authorization: `Bearer ${auth}` } : {}),
+    } });
+    const anonymous = await app.request('/test/mcp');
+    expect(anonymous.status).toBe(401);
+    expect(anonymous.headers.get('WWW-Authenticate')).toContain('oauth-protected-resource/fuel-test/mcp');
+    expect(await (await app.request(`${oauth}/resource-metadata`)).json()).toMatchObject({ resource });
+    expect((await app.request(`${oauth}/register`, json({ redirect_uris: ['https://example.org'] }))).status).toBe(400);
+    const registration = await app.request(`${oauth}/register`, json({ redirect_uris: [callback], token_endpoint_auth_method: 'none' }));
+    expect(registration.status).toBe(201);
+    const { client_id } = await registration.json();
+    const code_verifier = 'x'.repeat(43);
+    const params = new URLSearchParams({
+      client_id, redirect_uri: callback, response_type: 'code',
+      code_challenge: createHash('sha256').update(code_verifier).digest('base64url'),
+      code_challenge_method: 'S256', state: 'test-state', resource,
+    });
+    const start = await app.request(`${oauth}/authorize?${params}`);
+    expect(start.status).toBe(303);
+    const approval = new URL(start.headers.get('Location')!);
+    expect(approval.origin).toBe(new URL(approvalUrl).origin);
+    const request = approval.searchParams.get('request');
+    const cookie = start.headers.get('Set-Cookie')!.split(';')[0]!;
+    const resume = `${oauth}/complete?request=${request}`;
+    expect((await app.request(`${oauth}/approve`, json({ request }))).status).toBe(401);
+    expect((await app.request(resume, { headers: { Cookie: cookie } })).status).toBe(410);
+    expect((await app.request(`${oauth}/approve`, json({ request }, bridge))).status).toBe(200);
+    expect((await app.request(resume)).status).toBe(400);
+    const completed = await app.request(resume, { headers: { Cookie: cookie } });
+    expect(completed.status).toBe(303);
+    const redirect = new URL(completed.headers.get('Location')!);
+    expect(redirect.searchParams.get('state')).toBe('test-state');
+    const code = redirect.searchParams.get('code')!;
+    const token = (params: Record<string, string>) => app.request(`${oauth}/token`, { method: 'POST', body: new URLSearchParams({ client_id, ...params }) });
+    const grant = { grant_type: 'authorization_code', code, code_verifier, redirect_uri: callback, resource };
+    expect((await token({ ...grant, code_verifier: 'z'.repeat(43) })).status).toBe(400);
+    const exchanged = await token(grant);
+    expect(exchanged.status).toBe(200);
+    const { access_token, refresh_token } = await exchanged.json();
+    expect((await token(grant)).status).toBe(400);
+    const list = (bearer: string) => app.request('/test/mcp', { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }), headers: {
+      Authorization: `Bearer ${bearer}`, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream',
+    } });
+    expect(await (await list(access_token)).json()).toMatchObject({ result: { tools: expect.arrayContaining([expect.objectContaining({ name: 'get_day' })]) } });
+    const rotated = await token({ grant_type: 'refresh_token', refresh_token, resource });
+    expect(rotated.status).toBe(200);
+    expect((await list(access_token)).status).toBe(401);
+    expect((await token({ grant_type: 'refresh_token', refresh_token })).status).toBe(400);
+  });
 });

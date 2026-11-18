@@ -4,11 +4,11 @@ The test connector stores fictional diary entries in the separate `fuel_spike` d
 
 ## Claude
 
-On Claude web, open **Customize → Connectors → Add custom connector**. Enter `https://resalecommunity.store/fuel-test/mcp` as the URL. Select **No sign in** and set the fixed `Authorization` header to `Bearer` followed by a space and the Claude test key. Enable the connector in the chat and ask Claude to read the test diary or log a fictional meal.
+On Claude web, open **Customize → Connectors → Add custom connector**. Enter `https://resalecommunity.store/fuel-test/mcp` as the URL. Choose **Sign in now** and **Register automatically** if Claude asks how to register the OAuth client. Click **Allow Claude** in the private Fuel Connector page that opens, using the same browser. Then enable the connector in the chat and ask Claude to read the test diary or log a fictional meal.
 
 ## ChatGPT
 
-Use the private **Fuel Connector** Sites plugin on a supported ChatGPT surface. The plugin forwards tools to the VPS over HTTPS and authenticates with its own runtime secret. The Sites plugin replaces the planned direct write connection and Custom GPT for testing on a personal account. Add the plugin to the conversation and ask it to read the test diary.
+Use the private **Fuel Connector** Sites plugin on a supported ChatGPT surface. Add it to a new conversation and ask it to read the test diary. You can also open the private Fuel Site and use **Read today’s diary**. In the ChatGPT desktop in-app browser, that page also exposes the read action as a site tool on supported versions. Keep the page open to use it from Work.
 
 ## End-to-end check
 
@@ -18,4 +18,4 @@ Use the private **Fuel Connector** Sites plugin on a supported ChatGPT surface. 
 
 ## VPS configuration
 
-The VPS runs the Streamable HTTP and REST adapters under `/fuel-test/` behind the existing HTTPS virtual host. `deploy/enable-test-connector.sh` takes two SHA-256 credential digests via stdin, configures the separate database, and enables the Nginx route under the shared deployment lock. Use high-entropy test keys. The Sites Worker is in `integrations/sites/worker.mjs` and needs `FUEL_TEST_API` and the secret `FUEL_TEST_TOKEN` as hosted runtime values.
+The VPS runs the Streamable HTTP and REST adapters under `/fuel-test/` behind the existing HTTPS virtual host. `deploy/enable-test-connector.sh` takes two SHA-256 credential digests via stdin and the private Site’s HTTPS `/claude-approval` URL as an argument. OAuth clients, grants, and tokens use the separate test database. The Sites Worker is in `integrations/sites/worker.mjs` and needs `FUEL_TEST_API` and the secret `FUEL_TEST_TOKEN` as hosted runtime values. Generate the Site’s tool catalog with `pnpm exec tsx integrations/sites/catalog.ts` and insert it at the `FUEL_CATALOG` marker when building the Worker.

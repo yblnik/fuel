@@ -23,10 +23,11 @@ export async function connectSpike() {
   const claudeHash = hash.parse(process.env.FUEL_SPIKE_CLAUDE_HASH);
   const chatgptHash = hash.parse(process.env.FUEL_SPIKE_CHATGPT_HASH);
   if (claudeHash === chatgptHash) throw new Error('Use separate credentials for the two test clients.');
+  const approvalUrl = z.url({ protocol: /^https$/ }).optional().parse(process.env.FUEL_SPIKE_APPROVAL_URL);
   const connection = connect(url);
   try {
     await assertSpikeDatabase(connection.db);
-    return { ...connection, claudeHash, chatgptHash };
+    return { ...connection, claudeHash, chatgptHash, approvalUrl };
   } catch (error) {
     await connection.close();
     throw error;

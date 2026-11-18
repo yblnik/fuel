@@ -8,12 +8,13 @@ import type { ZodType } from 'zod';
 import type { Database } from '../db/connect.js';
 import { DomainError } from '../domain/errors.js';
 import { createFuel } from '../domain/fuel.js';
-import { spikeTools } from './contracts.js';
+import { spikeToolCatalog, spikeTools } from './contracts.js';
 import type { SpikeTool } from './contracts.js';
+import { createTestOAuth } from './oauth.js';
 
 const instructions = 'Call get_context first. This diary accepts fictional food and portions only. Use test names starting with “Test ”. Never invent or enter real personal or health information here.';
 
-export type SpikeConfig = { db: Database; claudeHash: string; chatgptHash: string };
+export type SpikeConfig = { db: Database; claudeHash: string; chatgptHash: string; approvalUrl?: string };
 
 function authorize(header: string | undefined, expected: Buffer) {
   if (!header?.startsWith('Bearer ')) return false;
@@ -27,16 +28,20 @@ function toolError(error: unknown) {
   return 'The Fuel test diary is temporarily unavailable.';
 }
 
-export function createSpikeRoutes({ db, claudeHash, chatgptHash }: SpikeConfig) {
+export function createSpikeRoutes({ db, claudeHash, chatgptHash, approvalUrl }: SpikeConfig) {
   const fuel = createFuel(db);
   const app = new Hono();
   const hashes = { claude: Buffer.from(claudeHash, 'hex'), 'chatgpt-gpt': Buffer.from(chatgptHash, 'hex') };
   const windows = new Map<keyof typeof hashes, { until: number; count: number }>();
+  const oauth = approvalUrl ? createTestOAuth(db, approvalUrl, chatgptHash) : undefined;
+  if (oauth) app.route('/oauth', oauth.routes);
 
   app.use('*', async (context, next) => {
     context.header('Cache-Control', 'no-store');
     const client = context.req.path.endsWith('/mcp') ? 'claude' : 'chatgpt-gpt';
-    if (!authorize(context.req.header('Authorization'), hashes[client])) {
+    const header = context.req.header('Authorization');
+    if (!authorize(header, hashes[client]) && !(client === 'claude' && await oauth?.accepts(header))) {
+      if (client === 'claude' && oauth) context.header('WWW-Authenticate', oauth.challenge);
       return context.json({ error: 'Unauthorized' }, 401);
     }
     const now = Date.now();
@@ -95,10 +100,7 @@ export function createSpikeRoutes({ db, claudeHash, chatgptHash }: SpikeConfig) 
     }
   });
 
-  app.get('/api/tools', (context) => context.json({ tools: (Object.keys(spikeTools) as SpikeTool[]).map((name) => {
-    const { description, inputSchema, outputSchema, annotations } = spikeTools[name];
-    return { name, description, inputSchema: inputSchema.toJSONSchema({ io: 'input' }), outputSchema: outputSchema.toJSONSchema(), annotations };
-  }) }));
+  app.get('/api/tools', (context) => context.json({ tools: spikeToolCatalog() }));
 
   app.post('/api/:tool', async (context) => {
     const name = context.req.param('tool');

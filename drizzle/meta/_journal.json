@@ -8,6 +8,13 @@
       "when": 1795009062339,
       "tag": "0000_food_domain",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1795020867761,
+      "tag": "0001_claude_test_oauth",
+      "breakpoints": true
     }
   ]
 }

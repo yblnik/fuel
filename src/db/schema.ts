@@ -4,6 +4,7 @@ import {
 } from 'drizzle-orm/pg-core';
 import { bases, clients, confidences, foodSources, slots, statuses } from '../domain/model.js';
 import type { DuplicateWarning, RecipeIngredient } from '../domain/model.js';
+export { testOAuthClients, testOAuthRequests, testOAuthTokens } from '../spike/oauth-schema.js';
 
 export const client = pgEnum('client', clients);
 export const basis = pgEnum('weight_basis', bases);

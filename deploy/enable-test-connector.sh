@@ -4,8 +4,13 @@ set -euo pipefail
 # Read SHA-256 digests, one per line, from stdin. The VPS does not store the raw bridge keys.
 read -r claude_hash
 read -r chatgpt_hash
+approval_url=${1:-}
 if [[ $EUID != 0 || ! $claude_hash =~ ^[0-9a-f]{64}$ || ! $chatgpt_hash =~ ^[0-9a-f]{64}$ || $claude_hash == "$chatgpt_hash" ]]; then
   echo 'Run as root and provide two distinct SHA-256 credential digests.' >&2
+  exit 2
+fi
+if [[ -n $approval_url && ! $approval_url =~ ^https://[a-zA-Z0-9.-]+/claude-approval$ ]]; then
+  echo 'Provide the HTTPS private Site approval page.' >&2
   exit 2
 fi
 
@@ -56,6 +61,7 @@ touched=true
 install -m 0600 /dev/null "$settings"
 printf 'FUEL_SPIKE_DATABASE_URL=postgresql://fuel@localhost/fuel_spike?host=/var/run/postgresql\nFUEL_SPIKE_CLAUDE_HASH=%s\nFUEL_SPIKE_CHATGPT_HASH=%s\n' \
   "$claude_hash" "$chatgpt_hash" > "$settings"
+if [[ -n $approval_url ]]; then printf 'FUEL_SPIKE_APPROVAL_URL=%s\n' "$approval_url" >> "$settings"; fi
 
 systemctl restart fuel.service
 for attempt in {1..15}; do

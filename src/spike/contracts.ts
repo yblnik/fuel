@@ -42,3 +42,10 @@ export const spikeTools = {
   },
 } as const;
 export type SpikeTool = keyof typeof spikeTools;
+
+export function spikeToolCatalog() {
+  return (Object.keys(spikeTools) as SpikeTool[]).map((name) => {
+    const { description, inputSchema, outputSchema, annotations } = spikeTools[name];
+    return { name, description, inputSchema: inputSchema.toJSONSchema({ io: 'input' }), outputSchema: outputSchema.toJSONSchema(), annotations };
+  });
+}
