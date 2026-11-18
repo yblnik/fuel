@@ -3,19 +3,52 @@ const legacyVersion = '2025-11-25';
 const tools = new Set(['get_context', 'get_day', 'log_food']);
 const bundledTools = /* FUEL_CATALOG */[];
 const instructions = 'Call get_context first. This is a test diary. Use invented food names starting with “Test ” and fictional portions and macros.';
+const fuelApi = 'https://resalecommunity.store/fuel-test/api/';
+let probedBridge = false;
 
 async function fuel(env, path, args) {
-  const url = new URL(path, env.FUEL_TEST_API);
-  const response = await fetch(url, {
-    method: args === undefined ? 'GET' : 'POST',
-    headers: { Authorization: `Bearer ${env.FUEL_TEST_TOKEN}`, 'Content-Type': 'application/json' },
-    ...(args === undefined ? {} : { body: JSON.stringify(args) }),
-    redirect: 'error',
-    signal: AbortSignal.timeout(10_000),
-  });
-  const data = await response.json();
-  if (!response.ok) throw new Error(typeof data.error === 'string' ? data.error : 'Fuel test request failed.');
-  return data;
+  const token = env?.FUEL_TEST_TOKEN ?? globalThis.process?.env?.FUEL_TEST_TOKEN;
+  if (typeof token !== 'string' || !/^[a-f0-9]{64}$/.test(token)) {
+    console.error('Fuel bridge: invalid token binding', { binding: typeof env?.FUEL_TEST_TOKEN, processBinding: typeof globalThis.process?.env?.FUEL_TEST_TOKEN });
+    throw new Error('Fuel bridge is unavailable.');
+  }
+  const url = new URL(path, env?.FUEL_TEST_API ?? fuelApi);
+  const lifetime = new AbortController();
+  const timeout = setTimeout(() => lifetime.abort(), 10_000);
+  let response;
+  try {
+    response = await fetch(url, {
+      method: args === undefined ? 'GET' : 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      ...(args === undefined ? {} : { body: JSON.stringify(args) }),
+      redirect: 'manual',
+      signal: lifetime.signal,
+    });
+    if (response.status >= 300 && response.status < 400) {
+      await response.body?.cancel();
+      throw new Error('Fuel returned an unexpected redirect.');
+    }
+    if (!response.ok) {
+      console.warn('Fuel bridge: VPS response', { status: response.status });
+      const data = await response.json();
+      throw new Error(typeof data.error === 'string' ? data.error : 'Fuel test request failed.');
+    }
+    return await response.json();
+  } catch (error) {
+    if (!response) console.error('Fuel bridge: HTTPS failed', { name: error.name });
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+function probeBridge(env, context) {
+  if (!context?.waitUntil || probedBridge) return;
+  probedBridge = true;
+  context.waitUntil(fuel(env, 'get_day', {}).then(
+    () => console.info('Fuel bridge: authenticated VPS diary read succeeded'),
+    () => console.warn('Fuel bridge: authenticated VPS diary read failed'),
+  ));
 }
 
 function rpc(id, result) {
@@ -97,7 +130,7 @@ async function approveClaude(request, url, env) {
   try {
     const approved = await fuel(env, '../oauth/approve', { request: id });
     const complete = new URL(approved.complete_url);
-    if (complete.href !== new URL('../oauth/complete?request=' + id, env.FUEL_TEST_API).href) throw new Error('Unexpected approval redirect.');
+    if (complete.href !== new URL('../oauth/complete?request=' + id, env?.FUEL_TEST_API ?? fuelApi).href) throw new Error('Unexpected approval redirect.');
     return new Response(null, { status: 303, headers: { Location: complete.href, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' } });
   } catch {
     return html('Claude connection', '<h1>Approval unavailable</h1><p>Start a fresh connection from Claude Connectors.</p>');
@@ -105,7 +138,7 @@ async function approveClaude(request, url, env) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, context) {
     const url = new URL(request.url);
     const { pathname } = url;
     if (pathname === '/favicon.ico') return new Response(null, { status: 204 });
@@ -137,6 +170,7 @@ export default {
     switch (method) {
       case 'server/discover':
         console.info('Fuel MCP discovery');
+        probeBridge(env, context);
         return rpc(id, { supportedVersions: [protocolVersion], capabilities: { tools: {} } });
       case 'initialize':
         return rpc(id, { protocolVersion: legacyVersion, capabilities: { tools: {} }, serverInfo: { name: 'Fuel Connector', version: '0.2.0' }, instructions });
@@ -144,6 +178,7 @@ export default {
         return rpc(id, {});
       case 'tools/list':
         console.info('Fuel MCP tool list');
+        probeBridge(env, context);
         if (bundledTools.length) return rpc(id, { tools: bundledTools });
         try {
           return rpc(id, await fuel(env, 'tools'));
