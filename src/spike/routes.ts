@@ -32,6 +32,12 @@ function toolError(error: unknown) {
   return 'Fuel is temporarily unavailable.';
 }
 
+function reportToolError(name: PrivateTool, error: unknown) {
+  if (!(error instanceof DomainError || error instanceof ZodError || error instanceof SyntaxError)) {
+    console.error(`Fuel tool ${name} could not complete its request.`);
+  }
+}
+
 export function createSpikeRoutes({ db, claudeHash, chatgptHash, approvalUrl }: SpikeConfig) {
   const app = new Hono();
   const hashes = { claude: Buffer.from(claudeHash, 'hex'), 'chatgpt-gpt': Buffer.from(chatgptHash, 'hex') };
@@ -91,6 +97,7 @@ export function attachFoodRoutes(app: Hono, db: Database, sandbox: boolean, acce
             ? 'See the diary and carb ranges per item and meal slot.' : 'Fuel operation completed.';
           return { structuredContent, content: [{ type: 'text', text: summary }] };
         } catch (error) {
+          reportToolError(name, error);
           return { isError: true, content: [{ type: 'text', text: toolError(error) }] };
         }
       });
@@ -114,6 +121,7 @@ export function attachFoodRoutes(app: Hono, db: Database, sandbox: boolean, acce
       const client = sandbox || acceptsAction?.(header) ? 'chatgpt-gpt' : header ? 'claude' : 'pwa';
       return context.json(await call(name as PrivateTool, client, await context.req.json()));
     } catch (error) {
+      reportToolError(name as PrivateTool, error);
       if (error instanceof SyntaxError) return context.json({ error: 'Send a valid JSON object.' }, 400);
       const status = error instanceof DomainError && error.code === 'conflict' ? 409
         : error instanceof DomainError && error.code === 'not_found' ? 404
