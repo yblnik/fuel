@@ -70,7 +70,16 @@ install -m 0644 /opt/fuel/current/deploy/fuel-test-nginx.conf "$snippet"
 if ! grep -Fxq "$include" "$anchor"; then printf '\n%s\n' "$include" >> "$anchor"; fi
 nginx -t
 systemctl reload nginx
-status=$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' https://resalecommunity.store/fuel-test/api/tools)
-if [[ $status != 401 ]]; then exit 1; fi
+for attempt in {1..15}; do
+  status=$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' https://resalecommunity.store/fuel-test/api/tools 2>/dev/null || true)
+  if [[ $status == 401 ]]; then break; fi
+  sleep 1
+done
+if [[ $status != 401 ]]; then
+  direct=$(curl -sS --max-time 5 --resolve resalecommunity.store:443:127.0.0.1 -o /dev/null -w '%{http_code}' \
+    https://resalecommunity.store/fuel-test/api/tools 2>/dev/null || true)
+  printf 'Expected HTTPS 401 without credentials. Public status: %s. Local vhost status: %s.\n' "$status" "$direct" >&2
+  exit 1
+fi
 curl -fsS -o /dev/null https://resalecommunity.store/api/health
 printf '%s\n' 'Fuel test connector is active over HTTPS.'
