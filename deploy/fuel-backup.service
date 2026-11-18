@@ -1,0 +1,17 @@
+[Unit]
+Description=Back up the Fuel diary database
+After=postgresql.service
+Requires=postgresql.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /opt/fuel/current/deploy/backup-fuel.sh
+StateDirectory=fuel-backup
+StateDirectoryMode=0700
+UMask=0077
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+RestrictAddressFamilies=AF_UNIX
+Nice=10
+TimeoutStartSec=4min

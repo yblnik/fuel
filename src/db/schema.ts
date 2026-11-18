@@ -76,11 +76,12 @@ export const foodEntries = pgTable('food_entries', {
   macros_overridden: boolean().default(false).notNull(),
   confidence: confidence().notNull(),
   status: status().notNull(),
+  voided: boolean().default(false).notNull(),
   supersedes_id: uuid(),
   note: text(),
 }, (table) => [
   index('food_entries_date_idx').on(table.date),
-  uniqueIndex('food_entries_one_successor').on(table.supersedes_id),
+  uniqueIndex('food_entries_one_successor').on(table.supersedes_id).where(sql`not ${table.voided}`),
   foreignKey({ columns: [table.supersedes_id], foreignColumns: [table.id] }),
   check('food_entry_no_self_correction', sql`${table.supersedes_id} <> ${table.id}`),
   check('food_entry_subject', sql`num_nonnulls(${table.food_id}, ${table.recipe_id}, ${table.free_text}) = 1`),

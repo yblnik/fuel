@@ -30,6 +30,8 @@ const labels = {
   side:['per side','на бік'], previous:['Last logged','Минулі підходи'], noSets:['No sets logged yet.','Ще немає підходів.'],
   set:['Set','Підхід'], weight:['Weight','Вага'], reps:['Reps','Повтори'], seconds:['Seconds','Секунди'], kg:['kg','кг'], sec:['s','с'],
   finish:['Save workout','Зберегти тренування'], skip:['Skip workout','Пропустити тренування'],
+  export:['Export','Експорт'], undo:['Undo last diary change','Скасувати останню зміну'], undoConfirm:['Undo the last diary change?','Скасувати останню зміну в щоденнику?'],
+  nothingToUndo:['No diary change to undo.','Немає змін, які можна скасувати.'],
 };
 const dateNow = () => new Intl.DateTimeFormat('sv-SE',{timeZone,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 const shift = (date, days) => new Date(Date.parse(date) + days * 86400000).toISOString().slice(0,10);
@@ -315,7 +317,7 @@ function App() {
     try {
       const result = await api(tool,payload);
       reload();done?.();
-      notify({key:result.duplicate_warnings?.length?'duplicate':'saved'});
+      notify({key:result.undone === false ? 'nothingToUndo' : result.duplicate_warnings?.length ? 'duplicate' : 'saved'});
     } catch (error) {
       notify({key:error.status===401?'unauthorized':'failed',error:true});
     } finally {lock.current=false;setBusy(false);}
@@ -327,7 +329,15 @@ function App() {
         <button className="language" onClick={()=>setLang(lang==='en'?'uk':'en')}>{lang==='en'?'UA':'EN'}</button>
         <form method="post" action={base+'/logout'}><button className="sign-out">{t('logout')}</button></form>
       </div></div></header>
-    <main className="shell" aria-busy={busy}>{React.createElement(page,{key:date,date,setDate,lang,t,revision,reload,write})}</main>
+    <main className="shell" aria-busy={busy}>
+      {React.createElement(page,{key:date,date,setDate,lang,t,revision,reload,write})}
+      {tab==='diary' && <footer className="actions panel">
+        <button className="plain" onClick={()=>{
+          if (window.confirm(t('undoConfirm'))) write('undo_last',{idempotency_key:crypto.randomUUID()});
+        }}>{t('undo')}</button>
+        <a href={base+'/api/export?format=json'}>{t('export')} JSON</a><a href={base+'/api/export?format=csv'}>CSV</a>
+      </footer>}
+    </main>
     {message && <div className={'toast'+(message.error?' error':'')} role={message.error?'alert':'status'}>{t(message.key)}
       {message.key==='unauthorized' && <> <a href={base+'/'}>{t('login')}</a></>}</div>}
     <nav aria-label={t('diary')}><div className="shell nav-inner">{['diary','plan','gym'].map(key=><button key={key}

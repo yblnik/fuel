@@ -1,0 +1,12 @@
+[Unit]
+Description=Check Fuel database and public routing
+After=network-online.target
+
+[Service]
+Type=oneshot
+DynamicUser=true
+ExecStart=/bin/bash /opt/fuel/current/deploy/health-fuel.sh
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+TimeoutStartSec=30s

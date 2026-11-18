@@ -16,6 +16,7 @@ import { connect } from '../src/db/connect.js';
 import { events, foodEntries } from '../src/db/schema.js';
 import type { FoodEntryInput } from '../src/domain/contracts.js';
 import { createFuel } from '../src/domain/fuel.js';
+import { createDiary } from '../src/domain/diary.js';
 import { createTraining } from '../src/domain/training.js';
 import { spikeTools } from '../src/spike/contracts.js';
 import type { SpikeTool } from '../src/spike/contracts.js';
@@ -92,6 +93,24 @@ async function bread() {
 }
 
 describe('food diary on PostgreSQL', () => {
+  it('undoes the latest correction or log while retaining audit history', async () => {
+    const diary = createDiary(connection.db, () => new Date());
+    const initial = { idempotency_key: 'initial', entries: [freeEntry()] };
+    const { entries: [original] } = await diary.logFood('pwa', initial);
+    const corrected = await diary.correctEntry('pwa', { entry_id: original!.id, changes: { grams: 50 } });
+    const undo = { idempotency_key: 'undo-correction' };
+    expect(await diary.undoLast('pwa', undo)).toEqual({ undone: true, entry_ids: [corrected.id] });
+    expect(await diary.undoLast('pwa', undo)).toEqual({ undone: true, entry_ids: [corrected.id] });
+    expect((await diary.getDay({ date })).slots[0]?.entries[0]?.id).toEqual(original!.id);
+    expect((await diary.correctEntry('pwa', { entry_id: original!.id, changes: { grams: 70 } })).effective_grams).toEqual(70);
+    const fresh = { idempotency_key: 'fresh', entries: [freeEntry({ slot: 'dinner' })] };
+    const logged = await diary.logFood('pwa', fresh);
+    expect(await diary.undoLast('pwa', { idempotency_key: 'undo-log' })).toEqual({ undone: true, entry_ids: [logged.entries[0]?.id] });
+    expect(await diary.undoLast('pwa', { idempotency_key: 'again' })).toEqual({ undone: false, entry_ids: [] });
+    await expect(diary.logFood('pwa', fresh)).rejects.toThrow(/undone/);
+    expect((await diary.getDay({ date })).slots.map(({ slot }) => slot)).toEqual(['lunch']);
+  });
+
   it('calculates labeled macros for grams and fractions of a package', async () => {
     const food = await bread();
     const { entries } = await fuel.logFood('claude', {

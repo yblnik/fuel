@@ -3,6 +3,7 @@ import type { Database } from '../db/connect.js';
 import type { Client } from '../domain/model.js';
 import { createCatalog } from '../domain/catalog.js';
 import { searchFoodsInput } from '../domain/contracts.js';
+import { createDiary, undoInput } from '../domain/diary.js';
 import { bodyNoteInput, logWorkoutInput, templateExercise, updateTemplateInput, upsertExerciseInput } from '../domain/training-contracts.js';
 import { createTraining } from '../domain/training.js';
 import { equipmentNames, workoutCodes, workoutStatuses } from '../domain/training-schema.js';
@@ -18,6 +19,11 @@ const nextWorkout = z.object({ next: z.enum(workoutCodes), template: template.ex
 const write = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
 
 const trainingTools = {
+  undo_last: {
+    description: 'Undo the most recent diary log, entry correction, or status change. Ask for confirmation and reuse the same idempotency key when retrying.',
+    inputSchema: undoInput, outputSchema: z.object({ undone: z.boolean(), entry_ids: z.array(z.uuid()) }),
+    annotations: { ...write, destructiveHint: true, idempotentHint: true },
+  },
   search_recipes: {
     description: 'Find recipes by name. Drafts need verified ingredients and yield before automatic nutrition is available.',
     inputSchema: searchFoodsInput,
@@ -68,6 +74,7 @@ export function privateCatalog() {
 export function callTrainingTool(db: Database, client: Client, name: TrainingTool, input: unknown) {
   const training = createTraining(db, () => new Date());
   switch (name) {
+    case 'undo_last': return createDiary(db, () => new Date()).undoLast(client, input);
     case 'search_recipes': return createCatalog(db).searchRecipes(input);
     case 'get_next_workout':
       trainingTools.get_next_workout.inputSchema.parse(input);

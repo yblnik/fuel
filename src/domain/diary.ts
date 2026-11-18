@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { and, asc, between, desc, eq, getTableColumns, inArray, notExists, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
+import { z } from 'zod';
 import type { Database, Transaction } from '../db/connect.js';
 import { dayNotes, events, foodEntries, foods, recipes } from '../db/schema.js';
 import { recordEvent } from './audit.js';
@@ -17,8 +18,13 @@ const successors = alias(foodEntries, 'successors');
 type Entry = ReturnType<typeof presentEntry> & { display_name?: string };
 
 function activeEntries(db: Database | Transaction) {
-  return notExists(db.select({ id: successors.id }).from(successors).where(eq(successors.supersedes_id, foodEntries.id)));
+  return and(eq(foodEntries.voided, false), notExists(db.select({ id: successors.id }).from(successors)
+    .where(and(eq(successors.supersedes_id, foodEntries.id), eq(successors.voided, false)))));
 }
+
+export const undoInput = z.strictObject({ idempotency_key: z.string().trim().min(1).max(200) });
+const diaryChangeTools = ['log_food', 'correct_entry', 'set_entry_status', 'undo_last'];
+const lockDiary = (db: Transaction) => db.execute(sql`select pg_advisory_xact_lock(6, 1)`);
 
 function countedMacros(entries: Entry[]) {
   return entries.flatMap((entry) => countedStatuses.some((status) => entry.status === status) ? [entry.macros] : []);
@@ -84,11 +90,12 @@ export function createDiary(db: Database, clock: () => Date) {
     makePatch: (previous: EntryRow) => Parameters<typeof applyEntryPatch>[1],
   ) {
     return db.transaction(async (tx) => {
+      await lockDiary(tx);
       const [previous] = await tx.select().from(foodEntries).where(eq(foodEntries.id, input.entry_id)).for('update');
       if (!previous) throw new DomainError('not_found', 'Diary entry was not found.');
       const [successor] = await tx.select({ id: foodEntries.id }).from(foodEntries)
-        .where(eq(foodEntries.supersedes_id, previous.id));
-      if (successor) throw new DomainError('conflict', 'This diary entry has already been superseded. Refresh the diary.');
+        .where(and(eq(foodEntries.supersedes_id, previous.id), eq(foodEntries.voided, false)));
+      if (previous.voided || successor) throw new DomainError('conflict', 'This entry is no longer active. Refresh the diary.');
 
       const changes = makePatch(previous);
       const values = await materializeEntry(tx, applyEntryPatch(previous, changes), previous, Object.hasOwn(changes, 'macros'));
@@ -110,14 +117,14 @@ export function createDiary(db: Database, clock: () => Date) {
       const input = logFoodInput.parse(payload);
       const request_hash = fingerprint(input.entries);
       return db.transaction(async (tx) => {
-        // Scope the key to the tool across all clients and serialize writes for duplicate checks per diary day.
-        await tx.execute(sql`select pg_advisory_xact_lock(1, hashtext(${input.idempotency_key}))`);
+        await lockDiary(tx);
         const [previous] = await tx.select().from(events).where(and(eq(events.tool, 'log_food'), eq(events.idempotency_key, input.idempotency_key)));
         if (previous) {
           if (previous.request_hash !== request_hash) {
             throw new DomainError('conflict', 'This idempotency key belongs to a different batch.');
           }
           const saved = await tx.select().from(foodEntries).where(inArray(foodEntries.id, previous.result_ids));
+          if (saved.some(row => row.voided)) throw new DomainError('conflict', 'This log request was undone. Use a new key to log again.');
           const byId = new Map(saved.map((row) => [row.id, row]));
           const entries = previous.result_ids.map((id) => {
             const row = byId.get(id);
@@ -128,9 +135,6 @@ export function createDiary(db: Database, clock: () => Date) {
         }
 
         const dates = [...new Set(input.entries.map(({ date }) => date))].sort();
-        for (const date of dates) {
-          await tx.execute(sql`select pg_advisory_xact_lock(2, ${Number(date.replaceAll('-', ''))}::integer)`);
-        }
         const candidates = await tx.select().from(foodEntries).where(and(inArray(foodEntries.date, dates), activeEntries(tx)))
           .orderBy(asc(foodEntries.created_at), asc(foodEntries.id));
         const inserted: EntryRow[] = [];
@@ -154,6 +158,23 @@ export function createDiary(db: Database, clock: () => Date) {
     async correctEntry(client: Client, payload: unknown) {
       const input = correctEntryInput.parse(payload);
       return supersede(client, 'correct_entry', input, () => input.changes);
+    },
+
+    async undoLast(client: Client, payload: unknown) {
+      const { idempotency_key } = undoInput.parse(payload);
+      return db.transaction(async (tx) => {
+        await lockDiary(tx);
+        const [previous] = await tx.select().from(events).where(and(eq(events.tool, 'undo_last'), eq(events.idempotency_key, idempotency_key)));
+        if (previous) return { undone: true, entry_ids: previous.result_ids };
+        const [last] = await tx.select().from(events).where(inArray(events.tool, diaryChangeTools))
+          .orderBy(desc(events.created_at), desc(events.id)).limit(1);
+        if (!last || last.tool === 'undo_last') return { undone: false, entry_ids: [] };
+        const rows = await tx.update(foodEntries).set({ voided: true, updated_at: new Date() })
+          .where(and(inArray(foodEntries.id, last.result_ids), activeEntries(tx))).returning({ id: foodEntries.id });
+        if (rows.length !== last.result_ids.length) throw new DomainError('conflict', 'The diary changed. Refresh before undoing.');
+        await recordEvent(tx, client, 'undo_last', { target_event_id: last.id }, last.result_ids, { idempotency_key });
+        return { undone: true, entry_ids: last.result_ids };
+      });
     },
 
     async setEntryStatus(client: Client, payload: unknown) {

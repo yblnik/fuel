@@ -10,6 +10,7 @@ import { ownerSessions } from '../db/schema.js';
 import { createOAuth, credentialMatches, hashCredential } from '../spike/oauth.js';
 import { attachFoodRoutes } from '../spike/routes.js';
 import { privateCatalog } from './training-tools.js';
+import { exportFuel } from './export.js';
 
 const base = 'https://resalecommunity.store/fuel-private';
 const path = '/fuel-private';
@@ -137,6 +138,15 @@ export function createPrivateRoutes(db: Database, keyHash: string) {
   });
 
   app.get('/api/openapi.json', (c) => c.json(openApi()));
+  app.get('/api/export', async (c) => {
+    if (c.req.header('Authorization')) return c.json({ error: 'Use the Fuel website to export your diary.' }, 403);
+    const format = c.req.query('format') ?? 'json';
+    if (format !== 'json' && format !== 'csv') return c.json({ error: 'Choose json or csv.' }, 400);
+    const data = await exportFuel(db, format);
+    c.header('Content-Disposition', `attachment; filename="fuel-${format === 'csv' ? 'diary' : 'export'}.${format}"`);
+    c.header('Content-Type', format === 'csv' ? 'text/csv; charset=utf-8' : 'application/json; charset=utf-8');
+    return c.body(data);
+  });
   attachFoodRoutes(app, db, false);
   return app;
 }

@@ -29,6 +29,13 @@
       "when": 1795024378363,
       "tag": "0003_private_diary_and_training",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1795025435318,
+      "tag": "0004_undo_food_changes",
+      "breakpoints": true
     }
   ]
 }

@@ -1,0 +1,10 @@
+[Unit]
+Description=Nightly Fuel backup
+
+[Timer]
+OnCalendar=*-*-* 03:20:00 Europe/Kyiv
+Persistent=true
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target
