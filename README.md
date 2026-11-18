@@ -1,6 +1,6 @@
 # Fuel
 
-Fuel is a personal food and training service with one PostgreSQL database shared by the phone app and assistant integrations. Phase 1 supplies the food diary domain and database. The HTTP service currently exposes `/health`.
+Fuel is a personal food and training service that keeps the food diary, catalog, recipes, meal plans, grocery lists, and shared preferences in PostgreSQL. The current assistant integrations use a separate fictional diary. See the [connector guide](docs/connect-assistants.md).
 
 ## Local development
 

@@ -5,16 +5,34 @@ import { recordEvent } from './audit.js';
 import { createCatalog } from './catalog.js';
 import { setPreferenceInput } from './contracts.js';
 import { createDiary } from './diary.js';
+import { kyivDate } from './dates.js';
 import type { Client } from './model.js';
+import { createNotes } from './notes.js';
+import { createPlanning } from './planning.js';
 
 export function createFuel(db: Database, clock = () => new Date()) {
+  const diary = createDiary(db, clock);
+  const planning = createPlanning(db, clock);
+  const notes = createNotes(db, clock);
+
+  async function getProfile() {
+    const rows = await db.select({ key: profileKv.key, value: profileKv.value }).from(profileKv);
+    return Object.fromEntries(rows.map(({ key, value }) => [key, value]));
+  }
+
   return {
     ...createCatalog(db),
-    ...createDiary(db, clock),
+    ...diary,
+    ...planning,
+    ...notes,
+    getProfile,
 
-    async getProfile() {
-      const rows = await db.select({ key: profileKv.key, value: profileKv.value }).from(profileKv);
-      return Object.fromEntries(rows.map(({ key, value }) => [key, value]));
+    async getContext() {
+      const date = kyivDate(clock());
+      const [today, profile, pending, plan, handoff] = await Promise.all([
+        diary.getDay({ date }), getProfile(), diary.getPending(), planning.getPlan({ start: date }), notes.getHandoff(),
+      ]);
+      return { today, profile, pending, plan, handoff, next_workout: null };
     },
 
     async setPreference(client: Client, payload: unknown) {

@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
-import { and, asc, between, eq, inArray, notExists, sql } from 'drizzle-orm';
+import { and, asc, between, desc, eq, getTableColumns, inArray, notExists, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import type { Database, Transaction } from '../db/connect.js';
-import { events, foodEntries } from '../db/schema.js';
+import { dayNotes, events, foodEntries, foods, recipes } from '../db/schema.js';
 import { recordEvent } from './audit.js';
 import { correctEntryInput, getDayInput, getRangeInput, logFoodInput, setEntryStatusInput } from './contracts.js';
 import { diaryDates, kyivDate } from './dates.js';
@@ -14,7 +14,7 @@ import { countedStatuses, slots } from './model.js';
 import type { Client, DuplicateWarning } from './model.js';
 
 const successors = alias(foodEntries, 'successors');
-type Entry = ReturnType<typeof presentEntry>;
+type Entry = ReturnType<typeof presentEntry> & { display_name?: string };
 
 function activeEntries(db: Database | Transaction) {
   return notExists(db.select({ id: successors.id }).from(successors).where(eq(successors.supersedes_id, foodEntries.id)));
@@ -24,7 +24,7 @@ function countedMacros(entries: Entry[]) {
   return entries.flatMap((entry) => countedStatuses.some((status) => entry.status === status) ? [entry.macros] : []);
 }
 
-function summarizeDay(date: string, entries: Entry[]) {
+function summarizeDay(date: string, entries: Entry[], note: string | null) {
   const bySlot = new Map<Entry['slot'], Entry[]>();
   for (const entry of entries) {
     const existing = bySlot.get(entry.slot);
@@ -33,6 +33,7 @@ function summarizeDay(date: string, entries: Entry[]) {
   }
   return {
     date,
+    note,
     totals: summarizeMacros(countedMacros(entries)),
     slots: slots.flatMap((slot) => {
       const group = bySlot.get(slot);
@@ -64,10 +65,15 @@ function findSimilar(entry: EntryRow, candidates: EntryRow[]) {
     && Math.abs(grams - candidate.effective_grams) <= candidate.effective_grams * 0.1);
 }
 
+function labeledEntries(db: Database) {
+  return db.select({ ...getTableColumns(foodEntries), display_name: sql<string>`coalesce(${foods.name}, ${recipes.name}, ${foodEntries.free_text})` })
+    .from(foodEntries).leftJoin(foods, eq(foodEntries.food_id, foods.id)).leftJoin(recipes, eq(foodEntries.recipe_id, recipes.id));
+}
+
 async function diaryRows(db: Database, start: string, end: string) {
-  const rows = await db.select().from(foodEntries).where(and(between(foodEntries.date, start, end), activeEntries(db)))
+  const rows = await labeledEntries(db).where(and(between(foodEntries.date, start, end), activeEntries(db)))
     .orderBy(asc(foodEntries.date), asc(foodEntries.eaten_at), asc(foodEntries.created_at), asc(foodEntries.id));
-  return rows.map(presentEntry);
+  return rows.map(({ display_name, ...row }) => ({ ...presentEntry(row), display_name }));
 }
 
 export function createDiary(db: Database, clock: () => Date) {
@@ -94,6 +100,12 @@ export function createDiary(db: Database, clock: () => Date) {
   }
 
   return {
+    async getPending() {
+      const rows = await labeledEntries(db).where(and(eq(foodEntries.status, 'pending'), activeEntries(db)))
+        .orderBy(desc(foodEntries.date), desc(foodEntries.created_at), asc(foodEntries.id)).limit(50);
+      return rows.map(({ display_name, ...row }) => ({ ...presentEntry(row), display_name }));
+    },
+
     async logFood(client: Client, payload: unknown) {
       const input = logFoodInput.parse(payload);
       const request_hash = fingerprint(input.entries);
@@ -161,19 +173,25 @@ export function createDiary(db: Database, clock: () => Date) {
 
     async getDay(payload: unknown) {
       const date = getDayInput.parse(payload).date ?? kyivDate(clock());
-      return summarizeDay(date, await diaryRows(db, date, date));
+      const [entries, notes] = await Promise.all([
+        diaryRows(db, date, date), db.select({ note: dayNotes.note }).from(dayNotes).where(eq(dayNotes.date, date)),
+      ]);
+      return summarizeDay(date, entries, notes[0]?.note ?? null);
     },
 
     async getRange(payload: unknown) {
       const { start, end } = getRangeInput.parse(payload);
-      const entries = await diaryRows(db, start, end);
+      const [entries, notes] = await Promise.all([
+        diaryRows(db, start, end), db.select({ date: dayNotes.date, note: dayNotes.note }).from(dayNotes).where(between(dayNotes.date, start, end)),
+      ]);
       const byDate = new Map<string, Entry[]>();
       for (const entry of entries) {
         const existing = byDate.get(entry.date);
         if (existing) existing.push(entry);
         else byDate.set(entry.date, [entry]);
       }
-      const days = diaryDates(start, end).map((date) => summarizeDay(date, byDate.get(date) ?? []));
+      const notesByDate = new Map(notes.map(({ date, note }) => [date, note]));
+      const days = diaryDates(start, end).map((date) => summarizeDay(date, byDate.get(date) ?? [], notesByDate.get(date) ?? null));
       return { start, end, days, totals: summarizeMacros(countedMacros(entries)) };
     },
   };

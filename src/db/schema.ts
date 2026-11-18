@@ -2,7 +2,7 @@ import { sql } from 'drizzle-orm';
 import {
   boolean, check, date, foreignKey, index, integer, jsonb, numeric, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid,
 } from 'drizzle-orm/pg-core';
-import { bases, clients, confidences, foodSources, slots, statuses } from '../domain/model.js';
+import { bases, clients, confidences, foodSources, groceryStatuses, slots, statuses } from '../domain/model.js';
 import type { DuplicateWarning, RecipeIngredient } from '../domain/model.js';
 export { testOAuthClients, testOAuthRequests, testOAuthTokens } from '../spike/oauth-schema.js';
 
@@ -105,6 +105,55 @@ export const profileKv = pgTable('profile_kv', {
   key: text().notNull().unique(),
   value: jsonb().$type<unknown>().notNull(),
 });
+
+export const dayNotes = pgTable('day_notes', {
+  ...auditFields(),
+  date: date().notNull().unique(),
+  note: text(),
+});
+
+export const handoffNotes = pgTable('handoff_notes', {
+  ...auditFields(),
+  singleton: boolean().default(true).notNull().unique(),
+  note: text().notNull(),
+}, (table) => [check('handoff_singleton', sql`${table.singleton}`)]);
+
+export const mealPlans = pgTable('meal_plans', {
+  ...auditFields(),
+  date: date().notNull(),
+  slot: slot().notNull(),
+  food_id: uuid().references(() => foods.id),
+  recipe_id: uuid().references(() => recipes.id),
+  grams: numeric({ mode: 'number' }).notNull(),
+}, (table) => [
+  index('meal_plans_date_idx').on(table.date),
+  check('meal_plan_subject', sql`num_nonnulls(${table.food_id}, ${table.recipe_id}) = 1`),
+  check('meal_plan_weight', sql`${table.grams} > 0`),
+]);
+
+export const groceryLists = pgTable('grocery_lists', {
+  ...auditFields(),
+  name: text().notNull(),
+  store: text(),
+  budget_uah: numeric({ mode: 'number', scale: 2, precision: 12 }),
+}, (table) => [check('grocery_list_budget', sql`${table.budget_uah} >= 0`)]);
+
+export const groceryStatus = pgEnum('grocery_item_status', groceryStatuses);
+export const groceryItems = pgTable('grocery_items', {
+  ...auditFields(),
+  list_id: uuid().notNull().references(() => groceryLists.id),
+  food_id: uuid().references(() => foods.id),
+  free_text: text(),
+  qty: numeric({ mode: 'number' }).notNull(),
+  unit_name: text(),
+  price_uah: numeric({ mode: 'number', scale: 2, precision: 12 }),
+  status: groceryStatus().default('needed').notNull(),
+}, (table) => [
+  index('grocery_items_list_idx').on(table.list_id),
+  check('grocery_item_subject', sql`num_nonnulls(${table.food_id}, ${table.free_text}) = 1`),
+  check('grocery_item_qty', sql`${table.qty} > 0`),
+  check('grocery_item_price', sql`${table.price_uah} >= 0`),
+]);
 
 export const events = pgTable('events', {
   ...auditFields(),

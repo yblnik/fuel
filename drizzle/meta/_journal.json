@@ -15,6 +15,13 @@
       "when": 1795020867761,
       "tag": "0001_claude_test_oauth",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1795022800787,
+      "tag": "0002_food_planning_tools",
+      "breakpoints": true
     }
   ]
 }

@@ -1,6 +1,6 @@
 # Connect to the Fuel test diary
 
-The test connector stores fictional diary entries in the separate `fuel_spike` database. Each food name starts with `Test ` and entries omit notes. `get_context`, `log_food`, and `get_day` use the same domain functions across both integrations.
+The test connector uses the separate `fuel_spike` database. Start fictional food, recipe, and grocery list names, free-text items, and notes with `Test `. Use `test_` keys for preferences. Both integrations use the same food tools and database.
 
 ## Claude
 
@@ -15,6 +15,15 @@ Use the private **Fuel Connector** Sites plugin on a supported ChatGPT surface. 
 1. Ask Claude to log 100 g of **Test oats** today with 32 g of carbs and invented values for the other nutrients.
 2. Ask ChatGPT to read today's test diary and find **Test oats**. Ask it to log **Test bread** with a new idempotency key.
 3. Ask Claude to read today's diary and report the carbs for each item and meal slot. Verify both entries and repeat on the phone where the plugin is available.
+
+## Food tools
+
+- `get_context` returns the diary, pending items, meal plan, shared handoff, and preferences. `get_day` and `get_range` include carbs per item and slot, and any notes for the requested date.
+- `log_food` takes an idempotency key. `correct_entry` preserves the original entry, and `set_entry_status` resolves planned or pending portions. The diary totals include eaten and partially eaten active entries.
+- `search_foods` searches names, brands, and Ukrainian and English aliases. `upsert_food` records per-100 g macros and weight basis. `upsert_recipe` and `get_recipe` return macros calculated from ingredients.
+- `get_plan` reads an inclusive date range. `plan_meals` takes `operation.action` of `add`, `move`, or `remove`. Moving a meal plan item updates the plan and creates an audit event.
+- `grocery_list` takes `operation.action` of `list`, `read`, `create`, `add`, or `set_status`. `price_uah` is the total price for a line. Unpriced items are counted separately.
+- `handoff_note` and `day_note` read or save notes. `set_preference` stores a JSON value visible through `get_context`.
 
 ## VPS configuration
 

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { bases, confidences, foodSources, slots, statuses } from './model.js';
+import { bases, confidences, foodSources, groceryStatuses, slots, statuses } from './model.js';
 
 const grams = z.number().positive().max(100_000);
 const fraction = z.number().min(0.000001).max(1);
@@ -126,3 +126,37 @@ export const setPreferenceInput = z.strictObject({
   key: z.string().trim().min(1).max(120),
   value: z.json(),
 });
+
+export const searchFoodsInput = z.strictObject({ query: name, limit: z.number().int().min(1).max(25).default(10) });
+export const handoffNoteInput = z.strictObject({ note: z.string().trim().min(1).max(1_000).optional() });
+export const dayNoteInput = z.strictObject({ date: z.iso.date().optional(), note: note.nullable().optional() });
+
+const planItemInput = z.strictObject({
+  date: z.iso.date(), slot: z.enum(slots), food_id: z.uuid().optional(), recipe_id: z.uuid().optional(), grams,
+}).refine(({ food_id, recipe_id }) => Number(Boolean(food_id)) + Number(Boolean(recipe_id)) === 1, {
+  message: 'Choose either a food or a recipe.', path: ['food_id'],
+});
+export const planMealsInput = z.strictObject({ operation: z.discriminatedUnion('action', [
+  z.strictObject({ action: z.literal('add'), items: z.array(planItemInput).min(1).max(50) }),
+  z.strictObject({ action: z.literal('move'), id: z.uuid(), date: z.iso.date(), slot: z.enum(slots).optional() }),
+  z.strictObject({ action: z.literal('remove'), id: z.uuid() }),
+]) });
+export const getPlanInput = z.strictObject({ start: z.iso.date().optional(), end: z.iso.date().optional() })
+  .refine(({ start, end }) => end == null || (start != null && getRangeInput.safeParse({ start, end }).success), {
+    path: ['end'], message: 'Supply a start date and an ordered range of at most 366 days.',
+  });
+
+const uah = z.number().nonnegative().max(10_000_000).multipleOf(0.01);
+const groceryItemInput = z.strictObject({
+  food_id: z.uuid().optional(), free_text: name.optional(), qty: z.number().positive().max(100_000),
+  unit_name: name.nullish(), price_uah: uah.nullish(),
+}).refine(({ food_id, free_text }) => Number(Boolean(food_id)) + Number(Boolean(free_text)) === 1, {
+  message: 'Choose either a catalog item or a free-text item.', path: ['food_id'],
+});
+export const groceryListInput = z.strictObject({ operation: z.discriminatedUnion('action', [
+  z.strictObject({ action: z.literal('list') }),
+  z.strictObject({ action: z.literal('read'), list_id: z.uuid() }),
+  z.strictObject({ action: z.literal('create'), name, store: name.nullish(), budget_uah: uah.nullish() }),
+  z.strictObject({ action: z.literal('add'), list_id: z.uuid(), items: z.array(groceryItemInput).min(1).max(100) }),
+  z.strictObject({ action: z.literal('set_status'), list_id: z.uuid(), item_id: z.uuid(), status: z.enum(groceryStatuses) }),
+]) });

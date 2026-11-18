@@ -10,11 +10,14 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import EmbeddedPostgres from 'embedded-postgres';
 import getPort from 'get-port';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import type { output } from 'zod';
 import { createApp } from '../src/app.js';
 import { connect } from '../src/db/connect.js';
 import { events, foodEntries } from '../src/db/schema.js';
 import type { FoodEntryInput } from '../src/domain/contracts.js';
 import { createFuel } from '../src/domain/fuel.js';
+import { spikeTools } from '../src/spike/contracts.js';
+import type { SpikeTool } from '../src/spike/contracts.js';
 
 const date = '2026-11-18';
 const nutrition = { kcal: 250, protein: 10, carbs: 40, fat: 5 };
@@ -67,7 +70,9 @@ afterAll(async () => {
 }, 20_000);
 
 beforeEach(async () => {
-  await connection.db.execute(sql`truncate events, food_entries, recipes, foods, profile_kv`);
+  const clearDiary = sql`truncate events, food_entries, recipes, foods, profile_kv, meal_plans,
+    grocery_items, grocery_lists, handoff_notes, day_notes`;
+  await Promise.all([connection.db.execute(clearDiary), spikeConnection.db.execute(clearDiary)]);
 });
 
 function freeEntry(changes: Partial<FoodEntryInput> = {}): FoodEntryInput {
@@ -251,7 +256,7 @@ describe('food diary on PostgreSQL', () => {
       await mcp.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {
         requestInit: { headers: { Authorization: `Bearer ${claude}` } },
       }));
-      expect((await mcp.listTools()).tools.map(({ name }) => name).sort()).toEqual(['get_context', 'get_day', 'log_food']);
+      expect((await mcp.listTools()).tools.map(({ name }) => name).sort()).toEqual(Object.keys(spikeTools).sort());
       expect((await mcp.callTool({ name: 'get_context', arguments: {} })).isError).toBeUndefined();
       const arguments_ = { idempotency_key: 'connector-demo', entries: [freeEntry({ free_text: 'Test oats' })] };
       expect((await mcp.callTool({ name: 'log_food', arguments: arguments_ })).structuredContent).toMatchObject({
@@ -268,6 +273,92 @@ describe('food diary on PostgreSQL', () => {
         .toMatchObject({ totals: { carbs: { midpoint: 30 } } });
       expect((await api('log_food', { ...arguments_, entries: [freeEntry({ free_text: 'Private sample' })] })).status).toBe(400);
       expect(await connection.db.select().from(foodEntries)).toHaveLength(0);
+    } finally {
+      await mcp.close();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it('supports the full food workflow through the MCP client', async () => {
+    const claude = randomUUID();
+    const digest = (token: string) => createHash('sha256').update(token).digest('hex');
+    const app = createApp(connection.db, { db: spikeConnection.db, claudeHash: digest(claude), chatgptHash: digest(randomUUID()) });
+    const server = await new Promise<ReturnType<typeof serve>>((resolve) => {
+      const listener = serve({ fetch: app.fetch, port: 0, hostname: '127.0.0.1' }, () => resolve(listener));
+    });
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Missing HTTP test server port.');
+    const mcp = new Client({ name: 'fuel-food-workflow', version: '1.0' });
+    const called = new Set<string>();
+    async function tool<Name extends SpikeTool>(name: Name, args: Record<string, unknown>) {
+      const result = await mcp.callTool({ name, arguments: args });
+      expect(result.isError, JSON.stringify(result.content)).toBeFalsy();
+      called.add(name);
+      return spikeTools[name].outputSchema.parse(result.structuredContent) as output<(typeof spikeTools)[Name]['outputSchema']>;
+    }
+
+    try {
+      await mcp.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${address.port}/test/mcp`), {
+        requestInit: { headers: { Authorization: `Bearer ${claude}` } },
+      }));
+      const discovery = await mcp.listTools();
+      expect(discovery.tools.find(({ name }) => name === 'grocery_list')?.inputSchema.properties)
+        .toHaveProperty('operation');
+      expect((await tool('get_context', {}))).toHaveProperty('profile', {});
+
+      const savedFood = await tool('upsert_food', {
+        name: 'Test сирники', basis: 'as_sold', macros_per_100g: nutrition, source: 'estimate', aliases: ['syrnyky'],
+      });
+      for (const query of ['сирнки', 'syrnyky']) {
+        expect((await tool('search_foods', { query })).foods[0]?.id).toBe(savedFood.id);
+      }
+      const savedRecipe = await tool('upsert_recipe', {
+        name: 'Test breakfast', ingredients: [{ food_id: savedFood.id, grams: 100, basis: 'as_sold' }], cooked_yield_g: 80,
+      });
+      expect((await tool('get_recipe', { recipe_id: savedRecipe.id })).macros_per_batch.carbs).toBe(40);
+
+      const log = await tool('log_food', {
+        idempotency_key: 'food-workflow', entries: [{ date, slot: 'breakfast', recipe_id: savedRecipe.id, grams: 40, status: 'pending', confidence: 'guess' }],
+      });
+      expect((await tool('get_context', {})).pending.some(({ id }) => id === log.entries[0]?.id)).toBe(true);
+      const eaten = await tool('set_entry_status', { entry_id: log.entries[0]?.id, status: 'eaten' });
+      expect((await tool('correct_entry', { entry_id: eaten.id, changes: { grams: 20 } })).macros.carbs.min).toBe(10);
+      await tool('day_note', { date, note: 'Test entry checked.' });
+      const day = await tool('get_day', { date });
+      expect(day.note).toBe('Test entry checked.');
+      expect(day.slots[0]?.entries[0]?.display_name).toBe('Test breakfast');
+      expect(day.totals.carbs.midpoint).toBe(10);
+      expect((await tool('get_range', { start: date, end: '2026-11-19' })).days[0]?.note).toBe(day.note);
+      await tool('day_note', { date, note: null });
+      expect((await tool('day_note', { date })).note).toBeNull();
+
+      const added = await tool('plan_meals', { operation: { action: 'add', items: [{ date, slot: 'dinner', recipe_id: savedRecipe.id, grams: 40 }] } });
+      expect((await tool('get_plan', { start: date })).items).toHaveLength(1);
+      await tool('plan_meals', { operation: { action: 'move', id: added.items[0]?.id, date: '2026-11-19' } });
+      expect((await tool('get_plan', { start: date })).items).toHaveLength(0);
+      expect((await tool('get_plan', { start: '2026-11-19' })).items[0]?.display_name).toBe('Test breakfast');
+      const removed = await tool('plan_meals', { operation: { action: 'remove', id: added.items[0]?.id } });
+      expect(removed.removed_id).toBe(added.items[0]?.id);
+      expect((await tool('get_day', { date })).totals.carbs.midpoint).toBe(10);
+
+      const list = await tool('grocery_list', { operation: { action: 'create', name: 'Test shopping', budget_uah: 129.99 } });
+      const listId = list.list?.id;
+      const shopping = await tool('grocery_list', { operation: { action: 'add', list_id: listId, items: [
+        { food_id: savedFood.id, qty: 2, price_uah: 3.29 }, { free_text: 'Test fruit', qty: 1 },
+      ] } });
+      expect(shopping.list).toMatchObject({ priced_total_uah: 3.29, remaining_budget_uah: 126.7, unpriced_items: 1 });
+      const itemId = shopping.list?.items.find(({ food_id }) => food_id === savedFood.id)?.id;
+      await tool('grocery_list', { operation: { action: 'set_status', list_id: listId, item_id: itemId, status: 'bought' } });
+      expect((await tool('grocery_list', { operation: { action: 'read', list_id: listId } })).list?.items)
+        .toContainEqual(expect.objectContaining({ id: itemId, status: 'bought' }));
+      expect((await tool('grocery_list', { operation: { action: 'list' } })).lists.some(({ id }) => id === listId)).toBe(true);
+
+      await tool('handoff_note', { note: 'Test grocery run done.' });
+      await tool('set_preference', { key: 'test_logging_rules', value: ['show carbs per meal'] });
+      const context = await tool('get_context', {});
+      expect(context.profile.test_logging_rules).toEqual(['show carbs per meal']);
+      expect(context.handoff.note).toBe((await tool('handoff_note', {})).note);
+      expect([...called].sort()).toEqual(Object.keys(spikeTools).sort());
     } finally {
       await mcp.close();
       await new Promise<void>((resolve) => server.close(() => resolve()));

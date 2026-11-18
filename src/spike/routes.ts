@@ -11,8 +11,7 @@ import { createFuel } from '../domain/fuel.js';
 import { spikeToolCatalog, spikeTools } from './contracts.js';
 import type { SpikeTool } from './contracts.js';
 import { createTestOAuth } from './oauth.js';
-
-const instructions = 'Call get_context first. This diary accepts fictional food and portions only. Use test names starting with “Test ”. Never invent or enter real personal or health information here.';
+import { callFoodTool, testInstructions } from './food-tools.js';
 
 export type SpikeConfig = { db: Database; claudeHash: string; chatgptHash: string; approvalUrl?: string };
 
@@ -40,7 +39,8 @@ export function createSpikeRoutes({ db, claudeHash, chatgptHash, approvalUrl }: 
     context.header('Cache-Control', 'no-store');
     const client = context.req.path.endsWith('/mcp') ? 'claude' : 'chatgpt-gpt';
     const header = context.req.header('Authorization');
-    if (!authorize(header, hashes[client]) && !(client === 'claude' && await oauth?.accepts(header))) {
+    const accepted = client === 'claude' && oauth ? await oauth.accepts(header) : authorize(header, hashes[client]);
+    if (!accepted) {
       if (client === 'claude' && oauth) context.header('WWW-Authenticate', oauth.challenge);
       return context.json({ error: 'Unauthorized' }, 401);
     }
@@ -58,33 +58,14 @@ export function createSpikeRoutes({ db, claudeHash, chatgptHash, approvalUrl }: 
   });
   app.use('*', bodyLimit({ maxSize: 65_536 }));
 
-  async function callTool(name: SpikeTool, payload: unknown, client: keyof typeof hashes) {
-    switch (name) {
-      case 'get_context': {
-        spikeTools.get_context.inputSchema.parse(payload);
-        const today = await fuel.getDay({});
-        const pending = today.slots.flatMap(({ entries }) => entries.filter(({ status }) => status === 'pending'));
-        return { today, pending, instructions };
-      }
-      case 'get_day':
-        return fuel.getDay(payload);
-      case 'log_food': {
-        const input = spikeTools.log_food.inputSchema.parse(payload);
-        if (input.entries.some((item) => !item.free_text?.startsWith('Test ') || Boolean(item.note))) {
-          throw new DomainError('invalid_input', 'Use fictional free-text foods named “Test …” and omit notes.');
-        }
-        return fuel.logFood(client, input);
-      }
-    }
-  }
-
   app.all('/mcp', async (context) => {
-    const server = new McpServer({ name: 'Fuel Test Diary', version: '0.2.0' }, { instructions });
+    const server = new McpServer({ name: 'Fuel Test Diary', version: '0.3.0' }, { instructions: testInstructions });
     for (const name of Object.keys(spikeTools) as SpikeTool[]) {
       server.registerTool<ZodType, ZodType>(name, spikeTools[name], async (payload) => {
         try {
-          const structuredContent = await callTool(name, payload, 'claude');
-          const summary = name === 'log_food' ? 'Test diary write processed.' : 'Test diary ready. See carb ranges per item and slot.';
+          const structuredContent = await callFoodTool(fuel, 'claude', name, payload, true);
+          const summary = name === 'get_day' || name === 'get_range' || name === 'get_context'
+            ? 'See the diary and carb ranges per item and meal slot.' : 'Fuel test operation completed.';
           return { structuredContent, content: [{ type: 'text', text: summary }] };
         } catch (error) {
           return { isError: true, content: [{ type: 'text', text: toolError(error) }] };
@@ -106,11 +87,12 @@ export function createSpikeRoutes({ db, claudeHash, chatgptHash, approvalUrl }: 
     const name = context.req.param('tool');
     if (!Object.hasOwn(spikeTools, name)) return context.json({ error: 'Tool not found' }, 404);
     try {
-      return context.json(await callTool(name as SpikeTool, await context.req.json(), 'chatgpt-gpt'));
+      return context.json(await callFoodTool(fuel, 'chatgpt-gpt', name as SpikeTool, await context.req.json(), true));
     } catch (error) {
       if (error instanceof SyntaxError) return context.json({ error: 'Send a valid JSON object.' }, 400);
       const status = error instanceof DomainError && error.code === 'conflict' ? 409
-        : error instanceof DomainError || error instanceof ZodError ? 400 : 503;
+        : error instanceof DomainError && error.code === 'not_found' ? 404
+          : error instanceof DomainError || error instanceof ZodError ? 400 : 503;
       return context.json({ error: toolError(error) }, status);
     }
   });

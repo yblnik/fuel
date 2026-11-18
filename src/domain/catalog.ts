@@ -2,7 +2,7 @@ import { eq, inArray, sql } from 'drizzle-orm';
 import type { Database, Transaction } from '../db/connect.js';
 import { foods, recipes } from '../db/schema.js';
 import { recordEvent } from './audit.js';
-import { getRecipeInput, upsertFoodInput, upsertRecipeInput } from './contracts.js';
+import { getRecipeInput, searchFoodsInput, upsertFoodInput, upsertRecipeInput } from './contracts.js';
 import { DomainError } from './errors.js';
 import { addMacros } from './macros.js';
 import type { Client, RecipeIngredient } from './model.js';
@@ -38,8 +38,42 @@ export async function requireRecipe(db: Database | Transaction, id: string) {
   return { ...recipe, macros_per_batch: await recipeMacros(db, recipe.ingredients) };
 }
 
+function searchable(value: string) {
+  return value.normalize('NFKC').toLowerCase().replace(/['’ʼ]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+}
+
+function trigrams(value: string) {
+  const letters = Array.from(` ${value} `);
+  return new Set(letters.slice(0, -2).map((letter, i) => letter + letters[i + 1] + letters[i + 2]));
+}
+
+function searchScore(name: string, query: string, queryTrigrams: Set<string>) {
+  if (name === query) return 4;
+  if (name.startsWith(query)) return 3;
+  if (name.includes(query)) return 2;
+  if (query.length < 3) return 0;
+  const candidate = trigrams(name);
+  const matching = [...queryTrigrams].filter((part) => candidate.has(part)).length;
+  const score = 2 * matching / (queryTrigrams.size + candidate.size);
+  return score >= 0.3 ? score : 0;
+}
+
 export function createCatalog(db: Database) {
   return {
+    async searchFoods(payload: unknown) {
+      const input = searchFoodsInput.parse(payload);
+      const query = searchable(input.query);
+      if (!query) return { foods: [] };
+      const queryTrigrams = trigrams(query);
+      const results = (await db.select().from(foods)).map((food) => {
+        const names = [food.name, ...food.aliases, `${food.brand ?? ''} ${food.name}`];
+        const score = Math.max(...names.map((name) => searchScore(searchable(name), query, queryTrigrams)));
+        return { food, score };
+      }).filter(({ score }) => score > 0).sort((a, b) => b.score - a.score
+        || a.food.name.localeCompare(b.food.name, 'uk') || a.food.id.localeCompare(b.food.id));
+      return { foods: results.slice(0, input.limit).map(({ food }) => food) };
+    },
+
     async upsertFood(client: Client, payload: unknown) {
       const input = upsertFoodInput.parse(payload);
       const { id, macros_per_100g, ...details } = input;

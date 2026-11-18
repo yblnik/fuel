@@ -1,7 +1,7 @@
 const protocolVersion = '2026-07-28';
 const legacyVersion = '2025-11-25';
-const tools = new Set(['get_context', 'get_day', 'log_food']);
 const bundledTools = /* FUEL_CATALOG */[];
+const tools = new Set(bundledTools.length ? bundledTools.map(({ name }) => name) : ['get_context', 'get_day', 'log_food']);
 const instructions = 'Call get_context first. This is a test diary. Use invented food names starting with “Test ” and fictional portions and macros.';
 const fuelApi = 'https://resalecommunity.store/fuel-test/api/';
 let probedBridge = false;
@@ -89,7 +89,7 @@ async function loadDay(date) {
     entries.replaceChildren(...day.slots.flatMap(slot => slot.entries.map(entry => {
       const li = document.createElement('li');
       const {min,max} = entry.macros.carbs;
-      li.textContent = entry.free_text + ' · ' + (min === max ? min : min + '–' + max) + ' g carbs';
+      li.textContent = (entry.display_name ?? entry.free_text ?? 'Diary entry') + ' · ' + (min === max ? min : min + '–' + max) + ' g carbs';
       return li;
     })));
     return day;
