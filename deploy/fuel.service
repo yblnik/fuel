@@ -1,0 +1,29 @@
+[Unit]
+Description=Fuel food and training service
+Wants=postgresql.service
+After=postgresql.service
+
+[Service]
+Type=exec
+User=fuel
+Group=fuel
+WorkingDirectory=/opt/fuel/current
+Environment=NODE_ENV=production
+EnvironmentFile=/etc/fuel/fuel.env
+ExecStartPre=/usr/bin/node dist/db/migrate.js
+ExecStart=/usr/bin/node dist/index.js
+Restart=on-failure
+RestartSec=3s
+TimeoutStartSec=45s
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target

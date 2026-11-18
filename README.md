@@ -14,7 +14,7 @@ pnpm test
 pnpm build
 ```
 
-Tests start a temporary native PostgreSQL server, apply the committed migration, and use synthetic data. They can run without Docker or Railway. The suite checks that the database keeps correction history and rolls back a failed batch with its audit event.
+Tests start a temporary native PostgreSQL server, apply the committed migration, and use synthetic data. The suite checks that the database keeps correction history and rolls back a failed batch with its audit event.
 
 For the HTTP service, copy `.env.example` to `.env` and set `DATABASE_URL` to a PostgreSQL database you control. Then run:
 
@@ -34,8 +34,10 @@ pnpm start
 - Catalog weights use the catalog item's stated basis. A cooked recipe weight requires a measured cooked yield. A fraction of the entire recipe can be logged without a yield. A fraction of a catalog food uses its supplied reference grams or the catalog's unit weight.
 - Diary dates use Europe/Kyiv. The optional `eaten_at` preserves a known meal time.
 
-## Railway
+## ResaleCommunity VPS
 
-Link this private GitHub repository to a Railway service and add Railway Postgres in the same project. Set the Fuel service's `DATABASE_URL` to the Postgres service reference `${{Postgres.DATABASE_URL}}`, using the matching service name. `railway.json` builds the service, runs the migrations before deployment, and checks `/health`.
+Fuel has its own `fuel.service` systemd unit, Unix user, PostgreSQL role and database. The service connects through the VPS's PostgreSQL Unix socket using peer authentication and listens on `127.0.0.1:8791`. Service environment settings live in `/etc/fuel/fuel.env`.
+
+Deploy the desired commit with `git archive --format=tar --output=fuel-release.tar HEAD`, then upload the archive and `deploy/release-vps.sh` to the ResaleCommunity VPS. Run `bash release-vps.sh <full git SHA> /absolute/path/fuel-release.tar` as the VPS operator. The script uses the shared deployment lock, builds the selected commit, runs migrations, checks health, and restores the previous release if the new service fails to start or answer health checks. Check health on the VPS with `curl -fsS http://127.0.0.1:8791/health`.
 
 Personal exports and local environment files are ignored by Git. Keep personal data out of the Phase 2 connector spike.
