@@ -6,7 +6,7 @@ import type { SpikeConfig } from './spike/routes.js';
 import { createPrivateRoutes } from './private/routes.js';
 
 export function createApp(db: Database, spike?: SpikeConfig, ownerKeyHash?: string) {
-  const app = new Hono();
+  const app = new Hono({ strict: false });
   app.get('/health', async (context) => {
     context.header('Cache-Control', 'no-store');
     try {
