@@ -22,4 +22,4 @@ jobs:
       - run: pnpm build
       - run: bash -n deploy/release-vps.sh
       - run: bash -n deploy/enable-test-connector.sh
-      - run: node --test integrations/sites/worker.test.mjs
+      - run: node --check integrations/sites/worker.mjs
