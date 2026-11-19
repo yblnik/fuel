@@ -1,6 +1,7 @@
 import { asc, ne } from 'drizzle-orm';
 import type { Database } from '../db/connect.js';
 import * as schema from '../db/schema.js';
+import { nutrients } from '../domain/macros.js';
 
 async function snapshot(db: Database) {
   return db.transaction(async (tx) => ({
@@ -49,9 +50,13 @@ async function diaryCSV(db: Database) {
       'kcal_min', 'kcal_max', 'protein_min', 'protein_max', 'carbs_min', 'carbs_max', 'fat_min', 'fat_max', 'confidence',
       'voided', 'supersedes_id', 'note', 'created_by_client', 'created_at',
     ] as const;
-    const rows = entries.map((entry) => columns.map((key) => cell(key === 'name'
-      ? entry.free_text ?? subjects.get(entry.food_id ?? entry.recipe_id ?? '') ?? null : entry[key])).join(','));
-    return '\uFEFF' + [columns.join(','), ...rows].join('\r\n') + '\r\n';
+    const rows = entries.map((entry) => [
+      ...columns.map((key) => cell(key === 'name'
+        ? entry.free_text ?? subjects.get(entry.food_id ?? entry.recipe_id ?? '') ?? null : entry[key])),
+      ...nutrients.map(key => cell(entry.macro_estimates?.[key] ?? null)),
+    ].join(','));
+    const headings = [...columns, ...nutrients.map(key => key + '_estimate')];
+    return '\uFEFF' + [headings.join(','), ...rows].join('\r\n') + '\r\n';
   }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
 }
 

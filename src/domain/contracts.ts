@@ -7,10 +7,12 @@ const note = z.string().trim().max(8_000);
 const name = z.string().trim().min(1).max(200);
 const aliases = z.array(name).max(30);
 const nutrient = z.number().min(0).max(10_000_000);
-const range = z.strictObject({ min: nutrient, max: nutrient }).refine(
+const range = z.strictObject({ min: nutrient, max: nutrient, estimate: nutrient.optional() }).refine(
   ({ min, max }) => min <= max,
   { message: 'The minimum must not exceed the maximum.', path: ['max'] },
-);
+).refine(({ min, max, estimate }) => estimate == null || (min <= estimate && estimate <= max), {
+  message: 'The most likely estimate must be within the range.', path: ['estimate'],
+});
 
 export const macroAmounts = z.strictObject({
   kcal: nutrient.nullable(),

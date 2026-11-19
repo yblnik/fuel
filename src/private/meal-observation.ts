@@ -19,12 +19,15 @@ function object(properties: Record<string, object>) {
 }
 const nullable = (value: object) => ({ anyOf: [value, { type: 'null' }] });
 const range = nullable(object({ min: { type: 'number' }, max: { type: 'number' } }));
+const nutritionRange = nullable(object({
+  estimate: { type: 'number' }, min: { type: 'number' }, max: { type: 'number' },
+}));
 export const chatMealSchema = object({
   items: { type: 'array', items: object({
     food: { type: 'string' }, grams: { type: ['number', 'null'] },
     basis: nullable({ type: 'string', enum: bases }),
     portion: range,
-    nutrition: nullable(object({ kcal: range, protein: range, carbs: range, fat: range })),
+    nutrition: nullable(object({ kcal: nutritionRange, protein: nutritionRange, carbs: nutritionRange, fat: nutritionRange })),
     assumption: { type: ['string', 'null'] },
   }) },
 });

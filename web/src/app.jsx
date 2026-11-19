@@ -6,7 +6,7 @@ import { Icon, Sheet } from './ui.jsx';
 import { PhotoLog, photoLabels } from './photo-log.jsx';
 import { mealAiLabels, useMealAi } from './meal-ai.jsx';
 import { estimateEntry, mealItemLabels, nutritionOverride, PortionNutrition, resolveMealItem } from './meal-item.jsx';
-import { carbEstimate, hasRange, macro } from './nutrition-format.js';
+import { hasMacroRange, hasRange, macro, macroEstimate, otherMacros } from './nutrition-format.js';
 
 const base = '/fuel-private';
 const native = document.documentElement.hasAttribute('data-native');
@@ -232,10 +232,12 @@ function Entry({ row,t,lang,date,write,edit }) {
     <div className="entry-line"><div className="entry-description"><strong>{row.display_name ?? row.free_text}</strong>
       <div className="muted">{[row.effective_grams == null ? null : row.effective_grams+' '+t('gram'),
         row.eaten_at ? timeText(row.eaten_at) : null,row.status==='eaten' ? null : t(row.status)].filter(Boolean).join(' · ')}</div></div>
-      <div className="carbs"><strong>{carbEstimate(row.macros.carbs,lang,t('gram'))}</strong><small>{t('carbs')}</small></div>
+      <div className="carbs"><strong>{macroEstimate(row.macros.carbs,lang,t('gram'))}</strong><small>{t('carbs')}</small></div>
       <button className="icon entry-edit" aria-label={t('edit')} onClick={()=>edit(row)}><Icon name="edit" size={17} /></button></div>
-    {(row.note || hasRange(row.macros.carbs)) && <details><summary>{t(hasRange(row.macros.carbs)?'nutritionDetails':'note')}</summary>
+    <small className="entry-nutrition">{otherMacros(row.macros,t,lang)}</small>
+    {(row.note || hasMacroRange(row.macros)) && <details><summary>{t(hasMacroRange(row.macros)?'nutritionDetails':'note')}</summary>
       {hasRange(row.macros.carbs) && <p>{t('carbRange')} · {macro(row.macros.carbs,lang,t('gram'))}</p>}
+      {['kcal','protein','fat'].some(key=>hasRange(row.macros[key])) && <p>{otherMacros(row.macros,t,lang,macro)}</p>}
       {row.note && <p>{row.note}</p>}
     </details>}
     {['pending','planned'].includes(row.status) && <div className="actions compact">
@@ -253,15 +255,18 @@ function Nutrition({ day, t, lang }) {
   return <section className="totals" aria-label={t('totals')}>
     <div className="hero-top"><div>
       <h2>{t('carbs')}</h2>
-      <strong className="hero-value">{carbEstimate(carbs,lang)}{carbs.min!=null && <small>{t('gram')}</small>}</strong>
-      {!!carbs.known_subtotal && <p className="hero-subtotal">{t('subtotal')} {carbEstimate(carbs.known_subtotal,lang,t('gram'))}</p>}
-      {hasRange(carbs) && <details className="hero-subtotal"><summary>{t('carbRange')}</summary>
-        <p>{macro(carbs,lang,t('gram'))}</p></details>}
+      <strong className="hero-value">{macroEstimate(carbs,lang)}{carbs.min!=null && <small>{t('gram')}</small>}</strong>
+      {!!carbs.known_subtotal && <p className="hero-subtotal">{t('subtotal')} {macroEstimate(carbs.known_subtotal,lang,t('gram'))}</p>}
     </div><span className="hero-icon"><Icon name="meal" size={25} /></span></div>
     <div className="totals-grid">{['kcal','protein','fat'].map(key=><div key={key}>
-      <span>{t(key)}</span><strong>{macro(day.totals[key],lang,t(key==='kcal'?'kcalUnit':'gram'))}</strong>
-      {!!day.totals[key]?.known_subtotal && <small>{t('subtotal')} {macro(day.totals[key].known_subtotal,lang)}</small>}
+      <span>{t(key)}</span><strong>{macroEstimate(day.totals[key],lang,t(key==='kcal'?'kcalUnit':'gram'))}</strong>
+      {!!day.totals[key]?.known_subtotal && <small>{t('subtotal')} {macroEstimate(day.totals[key].known_subtotal,lang,t(key==='kcal'?'kcalUnit':'gram'))}</small>}
     </div>)}</div>
+    {hasMacroRange(day.totals) && <details className="hero-subtotal"><summary>{t('nutritionDetails')}</summary>
+      {hasRange(carbs.known_subtotal ?? carbs) && <p>{t('carbRange')} · {macro(carbs.known_subtotal ?? carbs,lang,t('gram'))}</p>}
+      {['kcal','protein','fat'].some(key=>hasRange(day.totals[key].known_subtotal ?? day.totals[key])) &&
+        <p>{otherMacros(day.totals,t,lang,macro)}</p>}
+    </details>}
   </section>;
 }
 function Diary(props) {
@@ -280,7 +285,7 @@ function Diary(props) {
         <p>{t('empty')}</p><button className="secondary" onClick={()=>edit(null)}>{t('firstMeal')}</button></div>}
       {day.slots.map(group=><section className="panel meal" key={group.slot}>
         <header className="between"><div className="meal-heading"><span className="meal-icon"><Icon name="meal" size={18} /></span><h2>{t(group.slot)}</h2></div>
-          <span className="meal-total">{carbEstimate(group.totals.carbs,lang,t('gram'))}</span></header>
+          <span className="meal-total">{macroEstimate(group.totals.carbs,lang,t('gram'))}</span></header>
         <ul>{group.entries.map(row=><Entry key={row.id} row={row} {...props} />)}</ul>
       </section>)}
       {!!pending.length && <details className="panel pending-card"><summary><Icon name="clock" size={18} />{t('pendingReview')}</summary><div className="actions compact">

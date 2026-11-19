@@ -57,6 +57,13 @@
       "when": 1795070474664,
       "tag": "0007_meal_ai_connections",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1795092466837,
+      "tag": "0008_macro_estimates",
+      "breakpoints": true
     }
   ]
 }

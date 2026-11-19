@@ -187,6 +187,30 @@ it('keeps ranges for mixed dishes and preserves weighed quantities and preparati
   ]);
 });
 
+it('keeps asymmetric model estimates through logging, editing, and diary totals', async () => {
+  const nutrition = {
+    kcal: { min: 500, max: 750, estimate: 560 }, protein: { min: 15, max: 30, estimate: 24 },
+    carbs: { min: 50, max: 85, estimate: 56 }, fat: { min: 10, max: 30, estimate: 16 },
+  };
+  const detected = parseChatEstimate(JSON.stringify({ items: [{ food: 'Prepared sushi roll', grams: 300, nutrition }] }))!;
+  const preview = await estimateMeal(connection.db, { note: '', detected });
+  expect(preview.items[0]?.macros).toEqual(nutrition);
+  const saved = await fuel.logFood('pwa', { idempotency_key: 'most-likely-portion', entries: [
+    freeEntry({ free_text: 'Prepared sushi roll', grams: 300, macros: preview.items[0]!.macros }),
+    freeEntry({ free_text: 'Legacy range', macros: { ...estimate, carbs: { min: 8, max: 12 }, fat: null } }),
+  ] });
+  expect(saved.entries[0]?.macros).toEqual(nutrition);
+  const day = await fuel.getDay({ date });
+  expect(day.totals.carbs).toEqual({ min: 58, max: 97, midpoint: 77.5, estimate: 66 });
+  expect(day.totals.fat).toMatchObject({ known_subtotal: { min: 10, max: 30, midpoint: 20, estimate: 16 } });
+  const corrected = await fuel.correctEntry('pwa', { entry_id: saved.entries[0]!.id, changes: { grams: 150 } });
+  expect(corrected.macros).toEqual({
+    kcal: { min: 250, max: 375, estimate: 280 }, protein: { min: 7.5, max: 15, estimate: 12 },
+    carbs: { min: 25, max: 42.5, estimate: 28 }, fat: { min: 5, max: 15, estimate: 8 },
+  });
+  expect((await fuel.getDay({ date })).totals.carbs).toEqual({ min: 33, max: 54.5, midpoint: 43.75, estimate: 38 });
+});
+
 it('imports an estimate from a subscription chat for review without calling an external provider', async () => {
   const origin = 'https://resalecommunity.store';
   const ownerKey = 'c'.repeat(64);

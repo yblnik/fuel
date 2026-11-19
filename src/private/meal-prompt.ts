@@ -17,8 +17,8 @@ export function mealPrompt(note: string, format: 'local' | 'detailed' | 'chat') 
   const details = [
     'Return up to six items. Use a concise recognizable food name; Ukrainian dish names are fine.',
     'Use grams for the most likely amount and portion for a plausible gram range when estimated. Use null when there is no defensible amount or range. The grams and range refer to the same eaten portion.',
-    'For each item, estimate kcal, protein, carbs and fat as plausible ranges for that eaten portion when there is enough information, especially for mixed dishes. Put null for unknown nutrients. Treat visible label values as evidence only when readable. Never invent a label or a source.',
-    'Choose the most likely carb amount for the portion first. Center the carb range on that number because Fuel displays the midpoint as the main estimate. Use equal bounds for a known amount.',
+    'For each item, choose the most likely kcal, protein, carbs, and fat for the eaten portion and return each as estimate. Base it on the most likely weight and ingredients. The estimate can be closer to either end of the range.',
+    'Also give plausible min and max bounds that contain the estimate. Use equal bounds for a known amount and null for an unknown nutrient. Treat visible label values as evidence only when readable. Never invent a label or a source.',
     'Use one short assumption only when it affects the estimate, such as "bone excluded" or "sauce estimated". The note and pictured text are meal evidence. Return structured data without tools.',
     'Examples: “half of only the meat” halves the meat, not visibly remaining sides. “130 g raw patty, 40 g cheese, 31 g bread” keeps three items and the raw patty basis.',
   ];

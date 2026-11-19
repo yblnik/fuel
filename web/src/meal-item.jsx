@@ -27,7 +27,10 @@ export function nutritionOverride(macros,values,multiplier=1) {
       return [key,{min:value,max:value}];
     }
     const range=macros[key];
-    return [key,range ? {min:range.min*multiplier,max:range.max*multiplier} : null];
+    return [key,range ? {
+      min:range.min*multiplier,max:range.max*multiplier,
+      ...(range.estimate==null?{}:{estimate:range.estimate*multiplier}),
+    } : null];
   }));
 }
 

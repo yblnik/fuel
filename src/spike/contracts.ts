@@ -6,9 +6,10 @@ import {
 } from '../domain/contracts.js';
 import { bases, clients, confidences, foodSources, groceryStatuses, slots, statuses } from '../domain/model.js';
 
-const knownTotal = z.object({ min: z.number(), max: z.number(), midpoint: z.number() });
+const knownTotal = z.object({ min: z.number(), max: z.number(), midpoint: z.number(), estimate: z.number().optional() });
 const summaryItem = z.object({
   min: z.number().nullable(), max: z.number().nullable(), midpoint: z.number().nullable(),
+  estimate: z.number().optional(),
   missing_entries: z.number().int().positive().optional(), known_subtotal: knownTotal.nullable().optional(),
 });
 const totals = z.object({ kcal: summaryItem, protein: summaryItem, carbs: summaryItem, fat: summaryItem });

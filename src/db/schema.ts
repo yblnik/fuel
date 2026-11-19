@@ -3,6 +3,7 @@ import {
   boolean, check, date, foreignKey, index, integer, jsonb, numeric, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid,
 } from 'drizzle-orm/pg-core';
 import { bases, confidences, foodSources, groceryStatuses, slots, statuses } from '../domain/model.js';
+import type { MacroAmounts } from '../domain/contracts.js';
 import type { DuplicateWarning, RecipeIngredient } from '../domain/model.js';
 import { auditFields } from './audit-fields.js';
 export { client } from './audit-fields.js';
@@ -78,6 +79,7 @@ export const foodEntries = pgTable('food_entries', {
   carbs_max: numeric({ mode: 'number' }),
   fat_min: numeric({ mode: 'number' }),
   fat_max: numeric({ mode: 'number' }),
+  macro_estimates: jsonb().$type<Partial<Record<keyof MacroAmounts, number>>>(),
   macros_overridden: boolean().default(false).notNull(),
   confidence: confidence().notNull(),
   status: status().notNull(),

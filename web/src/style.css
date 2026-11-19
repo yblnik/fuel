@@ -194,6 +194,7 @@ main.shell { padding: 15px 0 calc(108px + env(safe-area-inset-bottom)); display:
 .carbs strong { font-size: 1.08rem; display: block; }
 .carbs small, .muted { color: var(--muted); }
 .entry .muted { margin-top: 3px; font-size: .8rem; }
+.entry-nutrition { display: block; margin-top: 4px; color: var(--muted); }
 button.entry-edit { background: transparent; border-color: transparent; width: 44px; height: 44px; }
 .day-note { display: flex; align-items: flex-start; gap: 9px; color: var(--muted); font-size: .92rem; }
 .day-note .glyph { margin-top: 2px; }
@@ -272,12 +273,13 @@ summary { cursor: pointer; font-weight: 700; }
 }
 .estimate-item small { display: block; margin-top: 2px; color: var(--muted); }
 .estimate-item strong { overflow-wrap: anywhere; }
-.estimate-details { grid-column: 1 / -1; }
+.estimate-details, .estimate-secondary { grid-column: 1 / -1; }
 .estimate-details summary, .estimate-summary summary { color: var(--muted); font-size: .82rem; font-weight: 620; padding: 5px 0; }
 .estimate-macro { text-align: right; }
 .estimate-summary { padding: 9px 12px; border-radius: 12px; background: var(--soft); font-weight: 670; }
 .estimate-summary strong { font-size: 1.23rem; }
 .estimate-summary small { color: var(--muted); font-weight: 550; }
+.estimate-summary-macros, .estimate-summary details small { display: block; }
 .estimate-actions { display: flex; }
 .estimate-item-form { grid-column: 1 / -1; padding: 4px 5px 4px 0; }
 .item-portion-fields { align-items: end; }

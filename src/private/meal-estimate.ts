@@ -125,7 +125,9 @@ function macroRanges(profile: Profile | undefined, amount: ReturnType<typeof por
   const range = (key: keyof MacroAmounts) => {
     const value = profile?.[key];
     if (value == null || amount == null) return null;
-    return { min: Math.round(value * amount.min) / 100, max: Math.round(value * amount.max) / 100 };
+    const min = Math.round(value * amount.min) / 100;
+    const max = Math.round(value * amount.max) / 100;
+    return { min, max, ...(min === max ? {} : { estimate: Math.round(value * amount.grams) / 100 }) };
   };
   return { kcal: range('kcal'), protein: range('protein'), carbs: range('carbs'), fat: range('fat') };
 }

@@ -22,7 +22,10 @@ export function exactMacros(amounts: MacroAmounts, multiplier = 1): MacroRanges 
 export function scaleMacros(ranges: MacroRanges, multiplier: number): MacroRanges {
   return forNutrients((key) => {
     const range = ranges[key];
-    return range ? { min: range.min * multiplier, max: range.max * multiplier } : null;
+    return range ? {
+      min: range.min * multiplier, max: range.max * multiplier,
+      ...(range.estimate == null ? {} : { estimate: range.estimate * multiplier }),
+    } : null;
   });
 }
 
@@ -42,7 +45,12 @@ export function summarizeMacros(entries: MacroRanges[]) {
     const known = entries.flatMap((entry) => entry[key] ? [entry[key]] : []);
     const min = known.reduce((sum, range) => sum + range.min, 0);
     const max = known.reduce((sum, range) => sum + range.max, 0);
-    const subtotal = { min: roundForDisplay(min), max: roundForDisplay(max), midpoint: roundForDisplay((min + max) / 2) };
+    const estimate = known.some(range => range.estimate != null)
+      ? roundForDisplay(known.reduce((sum, range) => sum + (range.estimate ?? (range.min + range.max) / 2), 0)) : undefined;
+    const subtotal = {
+      min: roundForDisplay(min), max: roundForDisplay(max), midpoint: roundForDisplay((min + max) / 2),
+      ...(estimate == null ? {} : { estimate }),
+    };
     return known.length === entries.length ? subtotal : {
       min: null, max: null, midpoint: null, missing_entries: entries.length - known.length, known_subtotal: known.length ? subtotal : null,
     };
@@ -50,6 +58,11 @@ export function summarizeMacros(entries: MacroRanges[]) {
 }
 
 export function macroColumns(macros: MacroRanges) {
+  const estimates: Partial<Record<Nutrient, number>> = {};
+  for (const key of nutrients) {
+    const value = macros[key]?.estimate;
+    if (value != null) estimates[key] = value;
+  }
   return {
     kcal_min: macros.kcal?.min ?? null,
     kcal_max: macros.kcal?.max ?? null,
@@ -59,5 +72,6 @@ export function macroColumns(macros: MacroRanges) {
     carbs_max: macros.carbs?.max ?? null,
     fat_min: macros.fat?.min ?? null,
     fat_max: macros.fat?.max ?? null,
+    macro_estimates: Object.keys(estimates).length ? estimates : null,
   };
 }

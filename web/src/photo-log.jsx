@@ -2,7 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Icon } from './ui.jsx';
 import { MealAiPicker, subscriptionMessages } from './meal-ai.jsx';
 import { estimateEntry, MealItemEditor } from './meal-item.jsx';
-import { carbEstimate, hasRange, macro } from './nutrition-format.js';
+import { summarizeMacros } from '../../src/domain/macros.ts';
+import { hasMacroRange, hasRange, macro, macroEstimate, otherMacros } from './nutrition-format.js';
 
 export const photoLabels = {
   takePhoto:['Take photo','Зробити фото'], pickPhoto:['Choose photo','Обрати фото'],
@@ -125,9 +126,9 @@ export function PhotoLog({base,t,lang,date,now,dateNow,timestamp,Slot,write,busy
     write('log_food',{idempotency_key:retry.current.key,entries},close);
   }
 
-  const knownCarbs = items?.flatMap(item=>item.macros.carbs ? [item.macros.carbs] : []) ?? [];
-  const carbSubtotal = knownCarbs.reduce((total,range)=>({min:total.min+range.min,max:total.max+range.max}),{min:0,max:0});
-  const allCarbsKnown = knownCarbs.length===items?.length;
+  const totals = items ? summarizeMacros(items.map(item=>item.macros)) : null;
+  const carbTotal = totals?.carbs;
+  const carbSubtotal = carbTotal?.known_subtotal;
   if (items) return <div className="editor sheet-form photo-review">
     <div className="between photo-review-title"><h3>{t('readyEstimate')}</h3>
       <button className="plain" type="button" disabled={busy} onClick={()=>{setEditing(null);setItems(null);}}>{t('wantChange')}</button></div>
@@ -140,17 +141,18 @@ export function PhotoLog({base,t,lang,date,now,dateNow,timestamp,Slot,write,busy
       <div><strong>{item.name}</strong><small>{item.amount
         ? (item.amount.measured?'':'≈ ')+macro({min:item.amount.grams,max:item.amount.grams},lang,t('gram'))
         : t('unknownAmount')}{item.basis?' · '+t('basis_'+item.basis):''}</small></div>
-      <div className="estimate-macro"><strong>{carbEstimate(item.macros.carbs,lang,t('gram'))}</strong><small>{t('carbs')}</small></div>
+      <div className="estimate-macro"><strong>{macroEstimate(item.macros.carbs,lang,t('gram'))}</strong><small>{t('carbs')}</small></div>
       <div className="estimate-actions">
         <button type="button" className="icon entry-edit" aria-label={t('editItem')+' '+item.name} disabled={busy || editing!=null}
           onClick={()=>setEditing(item.id)}><Icon name="edit" size={17} /></button>
         <button type="button" className="icon entry-edit" aria-label={t('removeItem')+' '+item.name} disabled={busy || editing!=null}
           onClick={()=>setItems(current=>current.filter(row=>row.id!==item.id))}><Icon name="close" size={16} /></button>
       </div>
+      <small className="estimate-secondary">{otherMacros(item.macros,t,lang)}</small>
       <details className="estimate-details"><summary>{t('nutritionDetails')}</summary>
         {hasRange(item.macros.carbs) && <small>{t('carbRange')} · {macro(item.macros.carbs,lang,t('gram'))}</small>}
         {item.amount && !item.amount.measured && <small>{t(item.amount.typical?'typicalPortion':'estimatedAmount')} · {macro(item.amount,lang,t('gram'))}</small>}
-        <small>{macro(item.macros.kcal,lang,t('kcalUnit'))} · {t('protein')} {macro(item.macros.protein,lang,t('gram'))} · {t('fat')} {macro(item.macros.fat,lang,t('gram'))}</small>
+        {['kcal','protein','fat'].some(key=>hasRange(item.macros[key])) && <small>{otherMacros(item.macros,t,lang,macro)}</small>}
         {item.reference && <small>{item.reference}</small>}
         {item.source==='estimate' && <small>{t('modelNutrition')}</small>}
         {item.assumption && <small>{t('mealAssumption')} · {item.assumption}</small>}
@@ -160,11 +162,15 @@ export function PhotoLog({base,t,lang,date,now,dateNow,timestamp,Slot,write,busy
     </li>)}</ul>
     {!!items.length && <div className="estimate-summary">
       <div className="between">
-        <span>{t(allCarbsKnown || !knownCarbs.length?'mealCarbs':'subtotal')}</span>
-        <strong>{knownCarbs.length?carbEstimate(carbSubtotal,lang,t('gram')):'—'}</strong>
+        <span>{t(carbSubtotal?'subtotal':'mealCarbs')}</span>
+        <strong>{macroEstimate(carbSubtotal ?? carbTotal,lang,t('gram'))}</strong>
       </div>
-      {!allCarbsKnown && <small>{t('unknownCarbs')}</small>}
-      {hasRange(carbSubtotal) && <details><summary>{t('carbRange')}</summary><small>{macro(carbSubtotal,lang,t('gram'))}</small></details>}
+      {carbTotal.min==null && <small>{t('unknownCarbs')}</small>}
+      <small className="estimate-summary-macros">{otherMacros(totals,t,lang)}</small>
+      {hasMacroRange(totals) && <details><summary>{t('nutritionDetails')}</summary>
+        {hasRange(carbSubtotal ?? carbTotal) && <small>{t('carbRange')} · {macro(carbSubtotal ?? carbTotal,lang,t('gram'))}</small>}
+        {['kcal','protein','fat'].some(key=>hasRange(totals[key].known_subtotal ?? totals[key])) && <small>{otherMacros(totals,t,lang,macro)}</small>}
+      </details>}
     </div>}
     <details className="extra-fields"><summary>{t('optionalDetails')}</summary><div className="fields">
       <Slot t={t} value={slot} onChange={setSlot} /><label>{t('time')}<input type="time" value={time} onChange={e=>setTime(e.target.value)} /></label>

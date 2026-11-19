@@ -9,13 +9,13 @@ import type { Basis } from './model.js';
 
 export type EntryRow = typeof foodEntries.$inferSelect;
 
-function range(min: number | null, max: number | null) {
-  return min == null || max == null ? null : { min, max };
+function range(min: number | null, max: number | null, estimate?: number) {
+  return min == null || max == null ? null : { min, max, ...(estimate == null ? {} : { estimate }) };
 }
 
 export function presentEntry(row: EntryRow) {
   const {
-    kcal_min, kcal_max, protein_min, protein_max, carbs_min, carbs_max, fat_min, fat_max, ...entry
+    kcal_min, kcal_max, protein_min, protein_max, carbs_min, carbs_max, fat_min, fat_max, macro_estimates, ...entry
   } = row;
   return {
     ...entry,
@@ -23,10 +23,10 @@ export function presentEntry(row: EntryRow) {
     updated_at: entry.updated_at.toISOString(),
     eaten_at: entry.eaten_at?.toISOString() ?? null,
     macros: {
-      kcal: range(kcal_min, kcal_max),
-      protein: range(protein_min, protein_max),
-      carbs: range(carbs_min, carbs_max),
-      fat: range(fat_min, fat_max),
+      kcal: range(kcal_min, kcal_max, macro_estimates?.kcal),
+      protein: range(protein_min, protein_max, macro_estimates?.protein),
+      carbs: range(carbs_min, carbs_max, macro_estimates?.carbs),
+      fat: range(fat_min, fat_max, macro_estimates?.fat),
     },
   };
 }
