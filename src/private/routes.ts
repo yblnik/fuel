@@ -261,7 +261,8 @@ export function createPrivateRoutes(db: Database, keyHash: string) {
     } catch (error) {
       if (error instanceof DomainError) return c.json({ error: error.message }, 422);
       if (error instanceof SubscriptionError) return c.json({ code: error.code }, 409);
-      console.error('Fuel meal estimation could not complete.');
+      const reason = error instanceof Error ? error.name : 'unknown';
+      console.error('Fuel meal estimation could not complete.', { provider, reason });
       return c.json({ error: 'Meal estimation is temporarily unavailable.' }, 503);
     } finally {
       estimationActive = false;
