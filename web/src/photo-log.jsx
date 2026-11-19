@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Icon } from './ui.jsx';
-import { ChatHandoff, MealAiPicker } from './meal-ai.jsx';
+import { MealAiPicker, subscriptionMessages } from './meal-ai.jsx';
 
 export const photoLabels = {
   takePhoto:['Take photo','Зробити фото'], pickPhoto:['Choose photo','Обрати фото'],
@@ -45,7 +45,6 @@ export function PhotoLog({base,t,lang,date,now,dateNow,timestamp,macro,Slot,writ
   const [photo,setPhoto] = useState(null);
   const [preview,setPreview] = useState(null);
   const [note,setNote] = useState('');
-  const [chatResult,setChatResult] = useState('');
   const [items,setItems] = useState(null);
   const [time,setTime] = useState(()=>date===dateNow() ? now() : '');
   const [slot,setSlot] = useState(()=>initialMeal(Number(now().slice(0,2))));
@@ -55,8 +54,9 @@ export function PhotoLog({base,t,lang,date,now,dateNow,timestamp,macro,Slot,writ
   const gallery = useRef(null);
   const request = useRef(null);
   const retry = useRef(null);
-  const useChat = ai.provider!=='local';
-  const canEstimate = !waiting && (useChat ? chatResult.trim() : photo || note.trim());
+  const [retryLocal,setRetryLocal] = useState(false);
+  const useLocal = !ai.provider.connected || retryLocal;
+  const canEstimate = !waiting && (photo || note.trim());
   useEffect(() => {
     const url = photo ? URL.createObjectURL(photo) : null;
     setPreview(url);
@@ -78,26 +78,23 @@ export function PhotoLog({base,t,lang,date,now,dateNow,timestamp,macro,Slot,writ
   async function estimate(event) {
     event.preventDefault();
     if (!canEstimate) return;
-    const endpoint = base+'/api/meal-estimate';
-    let body;
-    const headers = {};
-    if (useChat) {
-      body = JSON.stringify({note:note.trim(),result:chatResult.trim()});
-      headers['Content-Type'] = 'application/json';
-    } else {
-      body = new FormData();
-      body.set('lang',lang);
-      body.set('note',note.trim());
-      if (photo) body.set('photo',photo,'meal.jpg');
-    }
+    const selection = useLocal ? ai.options.default : ai.selection;
+    if (useLocal) { ai.choose(selection);setRetryLocal(false); }
+    const body = new FormData();
+    body.set('lang',lang);
+    body.set('note',note.trim());
+    for (const [key,value] of Object.entries(selection)) body.set(key,value);
+    if (photo) body.set('photo',photo,'meal.jpg');
     const controller = new AbortController();
     request.current = controller;
     setWaiting(true);setError(null);
     try {
-      const response = await fetch(useChat?endpoint+'/import':endpoint,{method:'POST',body,headers,signal:controller.signal});
+      const response = await fetch(base+'/api/meal-estimate',{method:'POST',body,signal:controller.signal});
       if (!response.ok) {
-        setError(response.status===429 ? 'estimateBusy' : response.status===422 ? 'noFood'
-          : response.status===401 ? 'unauthorized' : useChat && response.status===400 ? 'chatInvalid' : 'estimateError');
+        const failure = response.status===409 ? await response.json().catch(()=>null) : null;
+        if (selection.provider==='openai' && response.status===409) setRetryLocal(true);
+        setError(subscriptionMessages[failure?.code] ?? (response.status===429 ? 'estimateBusy'
+          : response.status===422 ? 'noFood' : response.status===401 ? 'unauthorized' : 'estimateError'));
         return;
       }
       const estimate = await response.json();
@@ -163,13 +160,11 @@ export function PhotoLog({base,t,lang,date,now,dateNow,timestamp,macro,Slot,writ
     </div>}
     <label>{t('optionalNote')}<textarea maxLength="800" placeholder={t('noteExample')} value={note} disabled={waiting}
       onChange={e=>setNote(e.target.value)} /></label>
-    <MealAiPicker ai={ai} t={t} disabled={waiting} onChange={()=>{setChatResult('');setError(null);}} />
-    {useChat && <ChatHandoff key={ai.provider} provider={ai.provider} t={t} note={note} photo={photo} preview={preview}
-      result={chatResult} setResult={setChatResult} waiting={waiting} />}
+    <MealAiPicker ai={ai} t={t} disabled={waiting} onChange={()=>{setRetryLocal(false);setError(null);}} />
     {error && <p className="form-error" role="alert">{t(error)}</p>}
     {waiting && <p className="estimation-status" role="status"><span className="loader" />{t('estimating')}</p>}
     <div className="sheet-footer photo-footer">
-      <button disabled={!canEstimate}>{t(useChat?'reviewChat':'estimateMeal')}</button>
+      <button disabled={!canEstimate}>{t(useLocal?'estimateOnServer':'estimateMeal')}</button>
       <button type="button" className="plain" disabled={waiting} onClick={useCatalog}>{t('useCatalog')}</button>
     </div>
   </form>;

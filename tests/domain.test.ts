@@ -153,12 +153,22 @@ it('imports an estimate from a subscription chat for review without calling an e
 
     const legacy = await app.request(api + '/meal-ai', { headers });
     expect((await legacy.json()).providers.map((provider: { id: string }) => provider.id)).toEqual(['local']);
+    const auto = await app.request(api + '/meal-ai/automation', { headers });
+    expect((await auto.json()).default).toEqual({ provider: 'local', model: 'qwen3.5-0.8b', effort: 'standard' });
     expect((await app.request(api + '/meal-ai/key', { method: 'POST', headers })).status).toBe(404);
     const form = new FormData();
     form.set('note', 'Banana');
     form.set('provider', 'openai');
     expect((await app.request(api + '/meal-estimate', { method: 'POST', headers: { Origin: origin, Cookie: cookie }, body: form })).status).toBe(400);
     expect(transport).not.toHaveBeenCalled();
+    form.set('provider', 'local');
+    form.set('model', 'qwen3.5-0.8b');
+    form.set('effort', 'detailed');
+    transport.mockResolvedValueOnce(Response.json({ choices: [{ message: { content: output } }] }));
+    const automatic = await app.request(api + '/meal-estimate', { method: 'POST', headers: { Origin: origin, Cookie: cookie }, body: form });
+    expect(automatic.status).toBe(200);
+    expect(transport.mock.calls[0]![0]).toBe('http://127.0.0.1:8814/v1/chat/completions');
+    expect(JSON.parse(String(transport.mock.calls[0]![1]?.body)).max_tokens).toBe(290);
   } finally {
     vi.unstubAllGlobals();
   }

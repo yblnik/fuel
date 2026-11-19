@@ -371,7 +371,7 @@ function currentTab() {
   return [...tabs,'settings'].includes(hash) ? hash : window.location.search.includes('dexcom=') ? 'glucose' : 'diary';
 }
 function App() {
-  const ai = useMealAi();
+  const ai = useMealAi(base);
   const [lang,setLang] = useState(()=>localStorage.getItem('fuel-language')==='uk'?'uk':'en');
   const [tab,setTab] = useState(currentTab);
   const [date,setDate] = useState(dateNow);

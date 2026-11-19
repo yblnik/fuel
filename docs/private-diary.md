@@ -8,9 +8,9 @@ On Android, unlock the site and choose **Settings → Install on Android** to ge
 
 Tap **Quick add** to take or choose a photo. Add any weights, preparation details or portions eaten that you know, then request an estimate. A short note also works on its own. Check the estimated foods and carbs, remove anything you did not eat, then save. Fuel saves the approved entries and nutrition ranges. Photography alone gives approximate portions.
 
-By default, the VPS processes photos in memory with its local llama.cpp service. Expand **Meal AI** in Quick add to choose on-server AI, ChatGPT, or Claude. Fuel remembers the provider on this device.
+By default, the VPS processes photos in memory with its local llama.cpp service. Expand **Meal AI** to change the effort or select **ChatGPT via Codex** after the one-time account connection. Both options return the estimate in Fuel. Fuel remembers the selection on this device.
 
-Choose ChatGPT or Claude to use your signed-in chat and its subscription limits. Share the photo and prompt from Fuel where your device supports sharing, or copy the prompt and attach the photo in the chat. Choose the model and effort there. Copy the JSON reply back to Fuel, then review and save. The import uses the same food references as the local estimator and preserves weights in your note.
+The personal Codex worker uses the official CLI and a dedicated account on the VPS. It checks the available subscription allowance and accepts requests only when Codex reports no spendable credits. Requests using it send the submitted photo and note to OpenAI. The worker has no diary database access. [Codex authentication](https://learn.chatgpt.com/docs/auth)
 
 Macronutrients use matching catalog entries or [USDA FoodData Central SR Legacy data](https://fdc.nal.usda.gov/download-datasets/). For some foods, Fuel uses a typical serving when the photo gives no usable scale and marks it in the estimate. Missing references or portions produce unknown macros. The Android camera uses a temporary capture cache before the app resizes the image for upload.
 

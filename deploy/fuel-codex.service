@@ -1,0 +1,32 @@
+[Unit]
+Description=Fuel personal ChatGPT subscription worker
+After=network-online.target
+
+[Service]
+Type=exec
+User=fuel-codex
+Group=fuel
+WorkingDirectory=/opt/fuel/current
+Environment=HOME=/var/lib/fuel-codex
+Environment=CODEX_HOME=/var/lib/fuel-codex
+ExecStart=/usr/bin/node dist/private/codex-meal-worker.js
+RuntimeDirectory=fuel-codex
+RuntimeDirectoryMode=0750
+Restart=on-failure
+RestartSec=5s
+UMask=0027
+Nice=10
+MemoryHigh=240M
+MemoryMax=420M
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+ReadWritePaths=/var/lib/fuel-codex
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target

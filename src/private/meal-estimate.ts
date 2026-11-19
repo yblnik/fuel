@@ -97,7 +97,10 @@ export function parseChatEstimate(result: string) {
   }
 }
 
-export async function estimateMeal(db: Database, input: { note: string; lang?: 'en' | 'uk'; photo?: Buffer; detected?: Item[] },
+export async function estimateMeal(db: Database, input: {
+  note: string; lang?: 'en' | 'uk'; photo?: Buffer; detected?: Item[]; effort?: 'standard' | 'detailed';
+  observe?: () => Promise<Item[]>;
+},
   request = fetch) {
   const catalog = await db.select({
     id: foods.id, name: foods.name, aliases: foods.aliases, basis: foods.basis,
@@ -106,7 +109,7 @@ export async function estimateMeal(db: Database, input: { note: string; lang?: '
   const stated = statedItems(input.note, catalog);
   const measured = new Map(stated.map((item) => [groupKey(item), item]));
   const onlyStated = stated.length > 0 && /\b(?:ate|had) only\b|\bonly(?=[.!;]|$)|\b(?:skip(?:ped)?|did not eat) (?:the )?(?:sides|rest)\b|(?:^|\s)(?:з’їв|з'їв) (?:лише|тільки)\s/i.test(input.note);
-  const detected = onlyStated ? [] : input.detected ?? await observeMeal(input, request);
+  const detected = onlyStated ? [] : input.detected ?? await (input.observe ? input.observe() : observeMeal(input, request));
   const seen = new Set<string>();
   const unique = [...stated, ...detected.filter((item) => !measured.has(groupKey(item)))].filter((item) => {
     const key = comparisonKey(item.food);
@@ -127,14 +130,16 @@ export async function estimateMeal(db: Database, input: { note: string; lang?: '
   }) };
 }
 
-async function observeMeal(input: { note: string; photo?: Buffer }, request: typeof fetch) {
-  const prompt = instructions + '\nUser note: ' + JSON.stringify(input.note);
+async function observeMeal(input: { note: string; photo?: Buffer; effort?: 'standard' | 'detailed' }, request: typeof fetch) {
+  const detailed = input.effort === 'detailed';
+  const detail = ' Identify visible sides separately. Prefer recognizable names such as cooked white rice or grilled chicken wings, and account for bones or peels when estimating edible weight.';
+  const prompt = instructions + (detailed ? detail : '') + '\nUser note: ' + JSON.stringify(input.note);
   const response = await request('http://127.0.0.1:8814/v1/chat/completions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     signal: AbortSignal.timeout(88_000),
     body: JSON.stringify({
-      max_tokens: 190,
+      max_tokens: detailed ? 290 : 190,
       temperature: 0.22,
       top_p: 0.86,
       repeat_penalty: 1.13,

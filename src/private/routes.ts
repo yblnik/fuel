@@ -17,6 +17,7 @@ import { DomainError } from '../domain/errors.js';
 import { createUnlock, ownerKey } from './unlock.js';
 import { unlockPage } from './unlock-page.js';
 import { estimateMeal, parseChatEstimate } from './meal-estimate.js';
+import { defaultMealAi, localMealAi, mealAiOptions, observeSubscription, SubscriptionError } from './meal-ai.js';
 
 const base = 'https://resalecommunity.store/fuel-private';
 const path = '/fuel-private';
@@ -185,10 +186,13 @@ export function createPrivateRoutes(db: Database, keyHash: string) {
   app.get('/api/meal-ai', (c) => {
     if (c.req.header('Authorization')) return c.json({ error: 'Open Fuel to estimate a meal.' }, 403);
     return c.json({
-      default: { provider: 'local', model: 'qwen3.5-0.8b', effort: 'standard' },
-      providers: [{ id: 'local', connected: true, models: [{ id: 'qwen3.5-0.8b', label: 'Qwen3.5 0.8B', efforts: ['standard'] }] }],
+      default: defaultMealAi, providers: [localMealAi],
       enabled: false,
     });
+  });
+  app.get('/api/meal-ai/automation', async (c) => {
+    if (c.req.header('Authorization')) return c.json({ error: 'Open Fuel to estimate a meal.' }, 403);
+    return c.json(await mealAiOptions());
   });
   const chatEstimate = z.object({
     note: z.string().trim().max(800).default(''),
@@ -207,6 +211,11 @@ export function createPrivateRoutes(db: Database, keyHash: string) {
     }
   });
   let estimationActive = false;
+  const selection = z.object({
+    provider: z.enum(['local', 'openai']).default('local'),
+    model: z.string().regex(/^[a-z0-9.-]{1,40}$/).default(defaultMealAi.model),
+    effort: z.enum(['standard', 'detailed', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']).default('standard'),
+  });
   app.post('/api/meal-estimate', bodyLimit({ maxSize: 580_000 }), async (c) => {
     if (c.req.header('Authorization')) return c.json({ error: 'Open Fuel to estimate a meal.' }, 403);
     if (estimationActive) return c.json({ error: 'Another meal is being estimated.' }, 429);
@@ -214,7 +223,15 @@ export function createPrivateRoutes(db: Database, keyHash: string) {
     const body = await c.req.parseBody().catch(() => null);
     const input = z.object({ note: z.string().trim().max(800).default(''), lang: z.enum(['en', 'uk']).default('en') }).safeParse(body);
     if (!input.success || (!input.data.note && !body?.photo)) return c.json({ error: 'Send a meal photo or note.' }, 400);
-    if (body?.provider != null && body.provider !== 'local') return c.json({ error: 'Estimate in your ChatGPT or Claude chat.' }, 400);
+    const chosen = selection.safeParse(body);
+    if (!chosen.success) return c.json({ error: 'Choose an available model and effort.' }, 400);
+    const { provider, model, effort } = chosen.data;
+    if (provider === 'local' && (model !== defaultMealAi.model || !localMealAi.models[0]!.efforts.includes(effort))) {
+      return c.json({ error: 'Choose an available model and effort.' }, 400);
+    }
+    if (provider === 'openai' && (!body?.model || !body.effort || effort === 'standard' || effort === 'detailed')) {
+      return c.json({ error: 'Choose an available model and effort.' }, 400);
+    }
     let photo: Buffer | undefined;
     if (body?.photo != null) {
       if (!(body.photo instanceof File) || body.photo.type !== 'image/jpeg' || body.photo.size > 550_000) return c.json({ error: 'Choose a supported meal photo.' }, 400);
@@ -224,9 +241,15 @@ export function createPrivateRoutes(db: Database, keyHash: string) {
     if (estimationActive) return c.json({ error: 'Another meal is being estimated.' }, 429);
     estimationActive = true;
     try {
-      return c.json(await estimateMeal(db, { ...input.data, photo }));
+      const observe = provider === 'openai' ? async () => {
+        const result = parseChatEstimate(await observeSubscription({ ...input.data, photo, model, effort }));
+        if (!result) throw new SubscriptionError('offline');
+        return result;
+      } : undefined;
+      return c.json(await estimateMeal(db, { ...input.data, photo, effort: effort === 'detailed' ? 'detailed' : 'standard', observe }));
     } catch (error) {
       if (error instanceof DomainError) return c.json({ error: error.message }, 422);
+      if (error instanceof SubscriptionError) return c.json({ code: error.code }, 409);
       console.error('Fuel meal estimation could not complete.');
       return c.json({ error: 'Meal estimation is temporarily unavailable.' }, 503);
     } finally {
