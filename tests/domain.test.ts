@@ -710,6 +710,9 @@ describe('food diary on PostgreSQL', () => {
     const app = createApp(connection.db, undefined, hash);
     const prefix = '/personal';
     const origin = 'https://resalecommunity.store';
+    const home = await app.request(`${prefix}/`);
+    const formAction = home.headers.get('Content-Security-Policy')?.split('; ').find(rule => rule.startsWith('form-action '));
+    expect(formAction?.split(' ')).toContain('https://developer-api-prod-us.platform.dexcomdev.com');
     expect((await app.request(`${prefix}/api/tools`)).status).toBe(401);
     const challenge = await app.request(`${prefix}/mcp`);
     expect(challenge.headers.get('WWW-Authenticate')).toContain('fuel-private/mcp');

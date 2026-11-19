@@ -35,7 +35,14 @@ export function privateKeyHash() {
 
 const home = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Fuel</title><main><h1>Fuel</h1><p>Your private diary is ready.</p><form method="post" action="${path}/logout"><button>Sign out</button></form></main></html>`;
 const webRoot = new URL('../private-web/', import.meta.url);
-const contentSecurity = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; form-action 'self' https://sandbox-api.dexcom.com https://api.dexcom.com https://api.dexcom.eu https://api.dexcom.jp; frame-ancestors 'none'; base-uri 'none'";
+const contentSecurity = [
+  "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'",
+  "manifest-src 'self'; worker-src 'self'",
+  // The sandbox API redirects the OAuth form navigation to Dexcom's hosted login.
+  "form-action 'self' https://sandbox-api.dexcom.com https://developer-api-prod-us.platform.dexcomdev.com"
+    + " https://api.dexcom.com https://api.dexcom.eu https://api.dexcom.jp",
+  "frame-ancestors 'none'; base-uri 'none'",
+].join('; ');
 const publicAssets = new Map([
   ['manifest.webmanifest', 'application/manifest+json'], ['sw.js', 'text/javascript; charset=utf-8'],
   ['login.css', 'text/css; charset=utf-8'],
