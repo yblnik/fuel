@@ -47,7 +47,10 @@ const ordinary: [RegExp, string][] = [
   [/\bsugar\b/, 'table_sugar'],
 ];
 
+export const syrnykyName = /(?<![\p{L}\p{N}])(?:с[иы]рник\p{L}*|s[yi]rn[yi]ks?[iy]?|(?:cottage cheese|curd cheese|farmer['’]?s cheese|quark)\s+(?:pancakes?|fritters?))(?![\p{L}\p{N}])/iu;
+
 export function referenceKey(name: string) {
+  if (syrnykyName.test(name)) return 'syrnyky_classic';
   const food = name.toLowerCase()
     .replace(/куряч\p{L}*\s+(?:крил|криль)\p{L}*/gu, 'chicken wings')
     .replace(/куряч\p{L}*\s+(?:груд|філе)\p{L}*/gu, 'chicken breast')

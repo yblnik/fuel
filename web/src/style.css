@@ -274,6 +274,11 @@ summary { cursor: pointer; font-weight: 700; }
 .estimate-item strong { overflow-wrap: anywhere; }
 .estimate-reference { grid-column: 1 / -1; }
 .estimate-macro { text-align: right; }
+.estimate-actions { display: flex; }
+.estimate-item-form { grid-column: 1 / -1; padding: 4px 5px 4px 0; }
+.item-portion-fields { align-items: end; }
+.estimate-weight { display: flex; gap: 6px; align-items: center; min-height: var(--tap); }
+.estimate-weight input { width: 1rem; min-height: 1rem; padding: 0; }
 .plan-day h2 { margin-bottom: 7px; }
 .plan-day.drop-target { border-style: dashed; border-color: #64806b; }
 .workout-banner h2 { font-size: 1.45rem; }

@@ -114,6 +114,49 @@ it('calculates a photo meal from known nutrition profiles and carries missing in
   })).status).toBe(401);
 });
 
+it('uses named syrnyky instead of a pancake guess and recalculates saved corrections', async () => {
+  const detected = [{ food: 'Pancakes', grams: 145 }, { food: 'Banana', grams: 90 }];
+  const guessed = await estimateMeal(connection.db, { note: '', detected });
+  expect(guessed.items[0]!.reference).toContain('Pancakes, plain');
+  const named = await estimateMeal(connection.db, { note: 'Це сирники, а не млинці.', detected });
+  expect(named.items.map(item => item.name)).toEqual(['Сирники', 'Banana']);
+  expect(named.items[0]).toMatchObject({ amount: { grams: 145, measured: false }, basis: 'cooked' });
+  const weighed = await estimateMeal(connection.db, { note: '110 г сирники', detected });
+  expect(weighed.items).toHaveLength(2);
+  expect(weighed.items[0]).toMatchObject({ amount: { grams: 110, measured: true }, macros: { carbs: { min: 15.1, max: 15.1 } } });
+  const both = await estimateMeal(connection.db, { note: '110 г сирники і млинці', detected });
+  expect(both.items.map(item => item.name)).toEqual(['сирники', 'Pancakes', 'Banana']);
+
+  const origin = 'https://resalecommunity.store';
+  const ownerKey = 'e'.repeat(64);
+  const app = createApp(connection.db, undefined, createHash('sha256').update(ownerKey).digest('hex'));
+  const login = await app.request('/personal/login', {
+    method: 'POST', headers: { Origin: origin }, body: new URLSearchParams({ key: ownerKey }),
+  });
+  const cookie = login.headers.get('Set-Cookie')!.split(';')[0]!;
+  const item = (name: string, Cookie: string) => app.request('/personal/api/meal-estimate/item', {
+    method: 'POST', headers: { Origin: origin, Cookie, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name, grams: 110, measured: true }),
+  });
+  expect((await item('Сирники', '')).status).toBe(401);
+  const corrected = await item('Сирники', cookie);
+  expect(corrected.status).toBe(200);
+  const correctedItem = await corrected.json();
+  expect(correctedItem).toMatchObject({ name: 'Сирники', macros: { carbs: { min: 15.1, max: 15.1 } } });
+  const custom = await (await item('Unrecognized homemade dish', cookie)).json();
+  expect(custom.macros).toEqual({ kcal: null, carbs: null, protein: null, fat: null });
+
+  const saved = await fuel.logFood('pwa', { idempotency_key: 'wrong-dish', entries: [
+    freeEntry({ free_text: 'Pancakes', macros: guessed.items[0]!.macros }),
+  ] });
+  const entry = await fuel.correctEntry('pwa', { entry_id: saved.entries[0]!.id, changes: {
+    free_text: correctedItem.name, grams: correctedItem.amount.grams, macros: correctedItem.macros, basis: correctedItem.basis,
+  } });
+  expect(entry).toMatchObject({ free_text: 'Сирники', effective_grams: 110, macros: { carbs: { min: 15.1, max: 15.1 } } });
+  const active = (await fuel.getDay({ date })).slots.flatMap(slot => slot.entries);
+  expect(active.map(row => row.display_name)).toEqual(['Сирники']);
+});
+
 it('imports an estimate from a subscription chat for review without calling an external provider', async () => {
   const origin = 'https://resalecommunity.store';
   const ownerKey = 'c'.repeat(64);

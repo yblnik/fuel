@@ -16,7 +16,7 @@ import { parseClarity } from '../glucose/clarity.js';
 import { DomainError } from '../domain/errors.js';
 import { createUnlock, ownerKey } from './unlock.js';
 import { unlockPage } from './unlock-page.js';
-import { estimateMeal, parseChatEstimate } from './meal-estimate.js';
+import { correctEstimatedItem, estimateMeal, parseChatEstimate } from './meal-estimate.js';
 import { defaultMealAi, localMealAi, mealAiOptions, observeSubscription, SubscriptionError } from './meal-ai.js';
 
 const base = 'https://resalecommunity.store/fuel-private';
@@ -193,6 +193,17 @@ export function createPrivateRoutes(db: Database, keyHash: string) {
   app.get('/api/meal-ai/automation', async (c) => {
     if (c.req.header('Authorization')) return c.json({ error: 'Open Fuel to estimate a meal.' }, 403);
     return c.json(await mealAiOptions());
+  });
+  const itemCorrection = z.strictObject({
+    name: z.string().trim().min(1).max(200),
+    grams: z.number().min(.01).max(100_000).nullable(),
+    measured: z.boolean(),
+  });
+  app.post('/api/meal-estimate/item', bodyLimit({ maxSize: 2048 }), async (c) => {
+    if (c.req.header('Authorization')) return c.json({ error: 'Open Fuel to edit an estimate.' }, 403);
+    const input = itemCorrection.safeParse(await c.req.json<unknown>().catch(() => null));
+    if (!input.success) return c.json({ error: 'Enter a food name and an optional weight.' }, 400);
+    return c.json(await correctEstimatedItem(db, input.data));
   });
   const chatEstimate = z.object({
     note: z.string().trim().max(800).default(''),

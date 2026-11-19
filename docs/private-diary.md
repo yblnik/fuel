@@ -6,13 +6,13 @@ On Android, unlock the site and choose **Settings → Install on Android** to ge
 
 ## Photo logging
 
-Tap **Quick add** to take or choose a photo. Add any weights, preparation details or portions eaten that you know, then request an estimate. A short note also works on its own. Check the estimated foods and carbs, remove anything you did not eat, then save. Fuel saves the approved entries and nutrition ranges. Photography alone gives approximate portions.
+Tap **Quick add** to take or choose a photo. Add any food names, weights or preparation details you know, then request an estimate. A short note also works on its own. Use the pencil next to an estimated food to change its name, weight or nutrition. Changing the name looks up nutrition for the corrected food. You can also use the pencil on a saved diary entry. Fuel saves the approved entries and nutrition ranges.
 
 By default, the VPS processes photos in memory with its local llama.cpp service. Expand **Meal AI** to change the effort or select **ChatGPT via Codex** after the one-time account connection. Both options return the estimate in Fuel. Fuel remembers the selection on this device.
 
 The personal Codex worker uses the official CLI and a dedicated account on the VPS. It checks the available subscription allowance and accepts requests only when Codex reports no spendable credits. Requests using it send the submitted photo and note to OpenAI. The worker has no diary database access. [Codex authentication](https://learn.chatgpt.com/docs/auth)
 
-Macronutrients use matching catalog entries or [USDA FoodData Central SR Legacy data](https://fdc.nal.usda.gov/download-datasets/). For some foods, Fuel uses a typical serving when the photo gives no usable scale and marks it in the estimate. Missing references or portions produce unknown macros. The Android camera uses a temporary capture cache before the app resizes the image for upload.
+Macronutrients use matching catalog entries or published references. Fuel shows the source for classic syrnyky and recognizes the dish separately from plain pancakes. Fuel marks typical servings and leaves unknown nutrients blank. The Android camera uses a temporary capture cache before the app resizes the image for upload. [USDA FoodData Central](https://fdc.nal.usda.gov/download-datasets/) · [Znaimo recipe card 6.10](https://znaimo.gov.ua/media/%D0%94%D0%BE%D0%BA%D1%83%D0%BC%D0%B5%D0%BD%D1%82%D0%B8/%D0%A2%D0%B5%D1%85%D0%BA%D0%B0%D1%80%D1%82%D0%B8/%D0%9A%D0%B0%D1%82%D0%B5%D0%B3%D0%BE%D1%80%D1%96%D1%8F%20%D1%81%D1%82%D1%80%D0%B0%D0%B2%20%D0%B7%20%D0%BA%D0%B8%D1%81%D0%BB%D0%BE%D0%BC%D0%BE%D0%BB%D0%BE%D1%87%D0%BD%D0%BE%D0%B3%D0%BE%20%D1%81%D0%B8%D1%80%D1%83%20%D0%A2%D0%9A%206.1-6.23.pdf)
 
 ## Assistant access
 

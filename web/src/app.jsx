@@ -5,6 +5,7 @@ import { GlucosePanel, glucoseLabels } from './glucose.jsx';
 import { Icon, Sheet } from './ui.jsx';
 import { PhotoLog, photoLabels } from './photo-log.jsx';
 import { mealAiLabels, useMealAi } from './meal-ai.jsx';
+import { estimateEntry, mealItemLabels, nutritionOverride, PortionNutrition, resolveMealItem } from './meal-item.jsx';
 
 const base = '/fuel-private';
 const native = document.documentElement.hasAttribute('data-native');
@@ -16,6 +17,7 @@ const labels = {
   ...glucoseLabels,
   ...photoLabels,
   ...mealAiLabels,
+  ...mealItemLabels,
   diary:['Diary','Щоденник'], plan:['Plan','План'], gym:['Gym','Зал'], today:['Today','Сьогодні'],
   date:['Date','Дата'], prev:['Previous day','Попередній день'], next:['Next day','Наступний день'],
   add:['Log food','Записати їжу'], addPlan:['Plan a meal','Запланувати прийом їжі'],
@@ -124,7 +126,10 @@ function FoodForm({ entry,date,t,plan,close,write,busy,message }) {
   const [status,setStatus] = useState(entry?.status ?? 'eaten');
   const [time,setTime] = useState(timeText(entry?.eaten_at ?? (!entry && date===dateNow() ? new Date() : null)));
   const [values,setValues] = useState({});
+  const [correcting,setCorrecting] = useState(false);
   const retry = useRef(null);
+  const correction = useRef(null);
+  useEffect(()=>()=>correction.current?.abort(),[]);
   const manual = !plan && (!entry ? !choice || choice.draft || (choice.type === 'recipe' && !choice.cooked_yield_g) : false);
   useEffect(() => {
     if (entry || choice || !name.trim()) return;
@@ -137,12 +142,49 @@ function FoodForm({ entry,date,t,plan,close,write,busy,message }) {
     },180);
     return () => {clearTimeout(timer);controller.abort();};
   },[name,entry,choice]);
-  function save(event) {
+  async function save(event) {
     event.preventDefault();
+    if (busy || correcting || !name.trim()) return;
     if (plan && !choice) {setError(true);return;}
     const eaten_at = ['eaten','partially_eaten'].includes(status) ? timestamp(date,time) : null;
     const amount = grams === '' || (entry && Number(grams) === entry.effective_grams) ? {} : {grams:Number(grams)};
-    if (entry) return write('correct_entry',{entry_id:entry.id,changes:{...amount,slot,status,eaten_at}},close);
+    if (entry) {
+      const changes = {...amount,slot,status,eaten_at};
+      const renamed = name.trim() !== (entry.display_name ?? entry.free_text);
+      const manualNutrition = Object.values(values).some(value=>value!=='');
+      if (!renamed && !manualNutrition) return write('correct_entry',{entry_id:entry.id,changes},close);
+      const controller = new AbortController();
+      correction.current = controller;
+      setCorrecting(true);setError(false);
+      try {
+        if (renamed) {
+          const weight = grams==='' ? null : Number(grams);
+          const generatedAmount = [...photoLabels.estimatedAmount,...photoLabels.typicalPortion];
+          const originalWasEstimated = generatedAmount.some(label=>entry.note?.split('\n').some(line=>line.startsWith(label+' ')));
+          const measured = weight!==entry.effective_grams || !originalWasEstimated;
+          const updated = await resolveMealItem(base,{name:name.trim(),grams:weight,measured},controller.signal);
+          const corrected = estimateEntry({...updated,macros:nutritionOverride(updated.macros,values),customNutrition:manualNutrition},
+            t,entry.confidence==='photo_estimate');
+          const generated = [...generatedAmount,...photoLabels.nutritionSource,...mealItemLabels.manualNutrition];
+          const originalNote = entry.note?.split('\n').filter(line=>!generated.some(label=>line===label || line.startsWith(label+' '))).join('\n');
+          Object.assign(changes,corrected,{
+            note:[originalNote,corrected.note].filter(Boolean).join('\n') || null,
+            ...(corrected.portion_fraction ? {portion_grams:null} : {}),
+          });
+        } else {
+          const multiplier = amount.grams!=null && entry.effective_grams!=null ? amount.grams/entry.effective_grams : 1;
+          changes.macros=nutritionOverride(entry.macros,values,multiplier);
+          const manualNote=t('manualNutrition');
+          changes.note = entry.note?.includes(manualNote) ? entry.note : [entry.note,manualNote].filter(Boolean).join('\n');
+        }
+        return write('correct_entry',{entry_id:entry.id,changes},close);
+      } catch (reason) {
+        if (reason.name!=='AbortError') setError(true);
+      } finally {
+        if (!controller.signal.aborted) setCorrecting(false);
+      }
+      return;
+    }
     const item = {date,slot,...amount,...(choice?.type === 'food' ? {food_id:choice.id} : choice ? {recipe_id:choice.id} : {free_text:name.trim()})};
     if (plan) return write('plan_meals',{operation:{action:'add',items:[item]}},close);
     const macros = manual ? Object.fromEntries(nutrients.map(key => {
@@ -155,7 +197,8 @@ function FoodForm({ entry,date,t,plan,close,write,busy,message }) {
     write('log_food',{idempotency_key:retry.current.key,entries:[payload]},close);
   }
   return <form className="editor sheet-form" onSubmit={save}>
-    {entry ? <strong>{name}</strong> : <>
+    {entry ? <label>{t('name')}<input required maxLength="200" value={name}
+      onChange={event=>{setName(event.target.value);setError(false);}} /></label> : <>
       <label>{t('name')}<span className="search-input"><Icon name="search" size={19} />
         <input value={name} placeholder={t('search')} maxLength="200" required
           onChange={e=>{setName(e.target.value);choose(null);show([]);setError(false);}} />
@@ -177,8 +220,10 @@ function FoodForm({ entry,date,t,plan,close,write,busy,message }) {
     {manual && <details className="extra-fields"><summary>{t('estimate')}</summary><div className="fields">{nutrients.map(key=><label key={key}>{t(key)}
       <input type="number" min="0" max="10000000" step="any" inputMode="decimal" value={values[key] ?? ''} onChange={e=>setValues({...values,[key]:e.target.value})} />
     </label>)}</div></details>}
+    {entry && <PortionNutrition t={t} values={values} onChange={setValues} />}
+    {entry && error && <p className="form-error" role="alert">{t('failed')}</p>}
     {message?.error && <p className="form-error" role="alert">{t(message.key)}</p>}
-    <div className="sheet-footer"><button disabled={busy}>{t('save')}</button></div>
+    <div className="sheet-footer"><button disabled={busy || correcting || !name.trim()}>{t('save')}</button></div>
   </form>;
 }
 function Entry({ row,t,lang,date,write,edit }) {

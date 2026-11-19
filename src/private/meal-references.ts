@@ -1,8 +1,11 @@
 import type { MacroAmounts } from '../domain/contracts.js';
 import type { Basis } from '../domain/model.js';
 
-// USDA FoodData Central, SR Legacy April 2018. Nutrients are per 100 grams.
-export const mealReferences: Readonly<Record<string, MacroAmounts & { name: string; fdc_id: number; basis: Basis }>> = {
+// Nutrients are per 100 grams. Entries with a FoodData Central ID use SR Legacy, April 2018.
+export const mealReferences: Readonly<Record<string, MacroAmounts & { name: string; fdc_id?: number; basis: Basis; standard?: number }>> = {
+  // Ukraine's Znaimo school meals recipe card 6.10, scaled from its 110 g cooked serving.
+  syrnyky_classic: { name: "Сирники класичні (Знаїмо, ТК 6.10)", basis: "cooked", standard: 110,
+    kcal: 215 / 1.1, protein: 19.06 / 1.1, carbs: 15.10 / 1.1, fat: 8.67 / 1.1 },
   white_bread: { name: "Bread, white, commercially prepared (includes soft bread crumbs)", fdc_id: 174924, basis: "as_sold", kcal: 266, protein: 8.85, carbs: 49.42, fat: 3.33 },
   whole_wheat_bread: { name: "Bread, whole-wheat, commercially prepared", fdc_id: 172688, basis: "as_sold", kcal: 252, protein: 12.45, carbs: 42.71, fat: 3.5 },
   white_toast: { name: "Bread, white, commercially prepared, toasted", fdc_id: 174925, basis: "as_sold", kcal: 290, protein: 9, carbs: 54.5, fat: 4 },

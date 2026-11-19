@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Icon } from './ui.jsx';
 import { MealAiPicker, subscriptionMessages } from './meal-ai.jsx';
+import { estimateEntry, MealItemEditor } from './meal-item.jsx';
 
 export const photoLabels = {
   takePhoto:['Take photo','Зробити фото'], pickPhoto:['Choose photo','Обрати фото'],
@@ -46,6 +47,7 @@ export function PhotoLog({base,t,lang,date,now,dateNow,timestamp,macro,Slot,writ
   const [preview,setPreview] = useState(null);
   const [note,setNote] = useState('');
   const [items,setItems] = useState(null);
+  const [editing,setEditing] = useState(null);
   const [time,setTime] = useState(()=>date===dateNow() ? now() : '');
   const [slot,setSlot] = useState(()=>initialMeal(Number(now().slice(0,2))));
   const [waiting,setWaiting] = useState(false);
@@ -107,47 +109,49 @@ export function PhotoLog({base,t,lang,date,now,dateNow,timestamp,macro,Slot,writ
     }
   }
 
-  function save(event) {
-    event.preventDefault();
-    if (!items?.length || busy) return;
+  function save() {
+    if (!items?.length || busy || editing!=null) return;
     const entries = items.map(item=>({
       date, eaten_at:timestamp(date,time), slot, status:'eaten',
-      ...(item.amount && item.food_id ? {food_id:item.food_id} : {free_text:item.name}),
-      ...(item.amount ? {grams:item.amount.grams} : {portion_fraction:1}),
-      macros:item.macros, basis:item.basis,
-      confidence:item.source==='label' ? (item.amount?.measured ? 'label_weighed' : 'label_estimated_portion')
-        : photo ? 'photo_estimate' : 'guess',
-      note:[
-        item.amount && !item.amount.measured ? t(item.amount.typical?'typicalPortion':'estimatedAmount')+' '+item.amount.min+'–'+item.amount.max+' '+t('gram') : null,
-        item.reference ? t('nutritionSource')+' · '+item.reference : null,
-      ].filter(Boolean).join('\n') || null,
+      ...estimateEntry(item,t,photo),
     }));
     const signature = JSON.stringify(entries);
     if (retry.current?.signature!==signature) retry.current = {signature,key:crypto.randomUUID()};
     write('log_food',{idempotency_key:retry.current.key,entries},close);
   }
 
-  if (items) return <form className="editor sheet-form photo-review" onSubmit={save}>
+  if (items) return <div className="editor sheet-form photo-review">
     <div className="between photo-review-title"><h3>{t('readyEstimate')}</h3>
-      <button className="plain" type="button" onClick={()=>setItems(null)}>{t('wantChange')}</button></div>
+      <button className="plain" type="button" disabled={busy} onClick={()=>{setEditing(null);setItems(null);}}>{t('wantChange')}</button></div>
     <ul className="estimate-items">{items.map(item=><li key={item.id} className="estimate-item">
+      {editing===item.id ? <MealItemEditor base={base} t={t} item={item} onCancel={()=>setEditing(null)}
+        onApply={updated=>{
+          setItems(current=>current.map(row=>row.id===item.id?{...updated,id:item.id}:row));
+          setEditing(null);
+        }} /> : <>
       <div><strong>{item.name}</strong><small>{item.amount ? item.amount.measured
         ? item.amount.grams+' '+t('gram') : '≈ '+item.amount.min+'–'+item.amount.max+' '+t('gram')+(item.amount.typical?' · '+t('typicalPortion'):'')
         : t('unknownAmount')}</small></div>
       <div className="estimate-macro"><strong>{macro(item.macros.carbs,lang,t('gram'))}</strong><small>{t('carbs')}</small></div>
-      <button type="button" className="icon entry-edit" aria-label={t('removeItem')+' '+item.name}
-        onClick={()=>setItems(current=>current.filter(row=>row.id!==item.id))}><Icon name="close" size={16} /></button>
+      <div className="estimate-actions">
+        <button type="button" className="icon entry-edit" aria-label={t('editItem')+' '+item.name} disabled={busy || editing!=null}
+          onClick={()=>setEditing(item.id)}><Icon name="edit" size={17} /></button>
+        <button type="button" className="icon entry-edit" aria-label={t('removeItem')+' '+item.name} disabled={busy || editing!=null}
+          onClick={()=>setItems(current=>current.filter(row=>row.id!==item.id))}><Icon name="close" size={16} /></button>
+      </div>
       <small className="estimate-reference">
         {macro(item.macros.kcal,lang,t('kcalUnit'))} · {t('protein')} {macro(item.macros.protein,lang,t('gram'))} · {t('fat')} {macro(item.macros.fat,lang,t('gram'))}
       </small>
       {item.reference && <small className="estimate-reference">{item.reference}</small>}
+      {item.customNutrition && <small className="estimate-reference">{t('manualNutrition')}</small>}
+      </>}
     </li>)}</ul>
     <details className="extra-fields"><summary>{t('optionalDetails')}</summary><div className="fields">
       <Slot t={t} value={slot} onChange={setSlot} /><label>{t('time')}<input type="time" value={time} onChange={e=>setTime(e.target.value)} /></label>
     </div></details>
     {message?.error && <p className="form-error" role="alert">{t(message.key)}</p>}
-    <div className="sheet-footer"><button disabled={busy || !items.length}>{t('saveMeal')}</button></div>
-  </form>;
+    <div className="sheet-footer"><button type="button" disabled={busy || !items.length || editing!=null} onClick={save}>{t('saveMeal')}</button></div>
+  </div>;
 
   return <form className="editor sheet-form photo-form" onSubmit={estimate} aria-busy={waiting}>
     <input ref={camera} type="file" accept="image/*" capture="environment" hidden onChange={select} aria-label={t('takePhoto')} />
