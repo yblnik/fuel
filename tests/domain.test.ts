@@ -21,7 +21,7 @@ import { createTraining } from '../src/domain/training.js';
 import { parseClarity } from '../src/glucose/clarity.js';
 import { createDexcom, importPersonalGlucose } from '../src/glucose/dexcom.js';
 import { callGlucoseTool, glucoseTools } from '../src/glucose/tools.js';
-import { estimateMeal } from '../src/private/meal-estimate.js';
+import { estimateMeal, parseChatEstimate } from '../src/private/meal-estimate.js';
 import { spikeTools } from '../src/spike/contracts.js';
 import type { SpikeTool } from '../src/spike/contracts.js';
 
@@ -155,6 +155,36 @@ it('uses named syrnyky instead of a pancake guess and recalculates saved correct
   expect(entry).toMatchObject({ free_text: 'Сирники', effective_grams: 110, macros: { carbs: { min: 15.1, max: 15.1 } } });
   const active = (await fuel.getDay({ date })).slots.flatMap(slot => slot.entries);
   expect(active.map(row => row.display_name)).toEqual(['Сирники']);
+});
+
+it('honors a trailing gram correction and keeps sides separate', async () => {
+  const observe = vi.fn(async () => [{ food: 'Pancakes', grams: 330 }, { food: 'Honey', grams: 225 }]);
+  const meal = await estimateMeal(connection.db, { note: '350g сирники + 225g honey\n25*', observe });
+  expect(observe).toHaveBeenCalledWith('350g сирники + 25g honey');
+  expect(meal.items).toMatchObject([
+    { amount: { grams: 350, measured: true }, basis: 'cooked' },
+    { name: 'honey', amount: { grams: 25, measured: true }, macros: { carbs: { min: 20.6, max: 20.6 } } },
+  ]);
+});
+
+it('keeps ranges for mixed dishes and preserves weighed quantities and preparation basis', async () => {
+  const estimates = parseChatEstimate(JSON.stringify({ items: [
+    { food: 'Spartak cake', grams: 80, basis: 'cooked', portion: { min: 60, max: 100 },
+      nutrition: { kcal: { min: 230, max: 310 }, protein: null, carbs: { min: 30, max: 40 }, fat: null },
+      assumption: 'Typical layered chocolate cake' },
+    { food: 'beef patty', grams: 130, basis: 'raw', portion: null, nutrition: null, assumption: null },
+    { food: 'Chicken satay with glaze', grams: 100, basis: 'cooked', portion: { min: 86, max: 118 },
+      nutrition: { kcal: { min: 161, max: 242 }, protein: null, carbs: { min: 3, max: 9 }, fat: null },
+      assumption: 'Glaze included' },
+  ] }))!;
+  const meal = await estimateMeal(connection.db, { note: '72g Spartak, 130g raw beef patty, around 100g chicken satay', detected: estimates });
+  expect(meal.items).toMatchObject([
+    { name: 'Spartak cake', basis: 'cooked', amount: { grams: 72, measured: true },
+      source: 'estimate', macros: { carbs: { min: 27, max: 36 }, protein: null }, assumption: 'Typical layered chocolate cake' },
+    { name: 'raw beef patty', basis: 'raw', amount: { grams: 130, measured: true }, source: 'reference' },
+    { name: 'Chicken satay with glaze', basis: 'cooked', amount: { grams: 100, min: 86, max: 118, measured: false },
+      source: 'estimate', macros: { carbs: { min: 3, max: 9 } } },
+  ]);
 });
 
 it('imports an estimate from a subscription chat for review without calling an external provider', async () => {

@@ -8,6 +8,7 @@ const ordinary: [RegExp, string][] = [
   [/\b(marinara|tomato sauce)\b/, 'tomato_sauce'],
   [/\bsoy sauce\b/, 'soy_sauce'],
   [/\b(peanut butter)\b/, 'peanut_butter'],
+  [/\bhoney\b/, 'honey'],
   [/\b(milk chocolate|chocolate bar)\b/, 'milk_chocolate'],
   [/\b(snickers)\b/, 'snickers'],
   [/\b(vanilla ice cream|ice cream)\b/, 'vanilla_ice_cream'],
@@ -62,6 +63,7 @@ export function referenceKey(name: string) {
     .replace(/сир(?:а|ої|ого|им|і)(?=\s|$)/gu, 'raw')
     .replace(/гречк\p{L}*/gu, 'buckwheat')
     .replace(/хліб\p{L}*/gu, 'bread')
+    .replace(/(?<!\p{L})мед(?:у|ом)?(?!\p{L})/gu, 'honey')
     .replace(/банан\p{L}*/gu, 'banana')
     .replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
   const raw = /\b(raw|uncooked)\b/.test(food);

@@ -7,6 +7,8 @@ export const mealItemLabels = {
   estimateWeight:['Estimated weight','Приблизна вага'],
   itemNutrition:['Nutrition for this portion','Харчова цінність порції'],
   manualNutrition:['Nutrition entered manually','Харчова цінність введена вручну'],
+  modelNutrition:['AI nutrition estimate','Оцінка харчової цінності від ШІ'],
+  mealAssumption:['Assumption','Припущення'],
 };
 
 export async function resolveMealItem(base,{name,grams,measured},signal) {
@@ -33,6 +35,8 @@ export function estimateNote(item,t) {
   return [
     item.amount && !item.amount.measured ? t(item.amount.typical?'typicalPortion':'estimatedAmount')+' '+item.amount.min+'–'+item.amount.max+' '+t('gram') : null,
     item.reference ? t('nutritionSource')+' · '+item.reference : null,
+    item.source==='estimate' ? t('modelNutrition') : null,
+    item.assumption ? t('mealAssumption')+' · '+item.assumption : null,
     item.customNutrition ? t('manualNutrition') : null,
   ].filter(Boolean).join('\n') || null;
 }
@@ -87,9 +91,13 @@ export function MealItemEditor({base,item,t,onCancel,onApply}) {
       const updated = sameName && sameAmount ? item
         : await resolveMealItem(base,{name:name.trim(),grams:amount,measured:!approximate},controller.signal);
       const keepManual = sameName && item.customNutrition && (sameAmount || (item.amount && updated.amount));
-      const multiplier = keepManual && item.amount && updated.amount ? updated.amount.grams/item.amount.grams : 1;
-      const macros = nutritionOverride(keepManual?item.macros:updated.macros,values,multiplier);
-      onApply({...updated,macros,customNutrition:manual || Boolean(keepManual)});
+      const keepEstimate = sameName && item.source==='estimate' && !updated.reference && (sameAmount || (item.amount && updated.amount));
+      const keepNutrition = keepManual || keepEstimate;
+      const multiplier = keepNutrition && item.amount && updated.amount ? updated.amount.grams/item.amount.grams : 1;
+      const macros = nutritionOverride(keepNutrition?item.macros:updated.macros,values,multiplier);
+      onApply({...updated,macros,customNutrition:manual || Boolean(keepManual),
+        ...(keepEstimate ? {source:item.source,assumption:item.assumption,basis:item.basis} : {}),
+      });
     } catch (reason) {
       if (reason.name!=='AbortError') setError(true);
     } finally {

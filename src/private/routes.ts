@@ -252,8 +252,8 @@ export function createPrivateRoutes(db: Database, keyHash: string) {
     if (estimationActive) return c.json({ error: 'Another meal is being estimated.' }, 429);
     estimationActive = true;
     try {
-      const observe = provider === 'openai' ? async () => {
-        const result = parseChatEstimate(await observeSubscription({ ...input.data, photo, model, effort }));
+      const observe = provider === 'openai' ? async (note: string) => {
+        const result = parseChatEstimate(await observeSubscription({ note, photo, model, effort }));
         if (!result) throw new SubscriptionError('offline');
         return result;
       } : undefined;

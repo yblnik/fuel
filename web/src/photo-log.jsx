@@ -18,6 +18,9 @@ export const photoLabels = {
   noFood:['Add a short note about what you ate or try a clearer photo.','Додайте коротку примітку про їжу або спробуйте чіткіше фото.'],
   estimateBusy:['Fuel is estimating another meal. Try again in a moment.','Fuel оцінює інший прийом їжі. Спробуйте трохи пізніше.'],
   optionalDetails:['Meal and time','Прийом їжі й час'], removeItem:['Remove item','Прибрати продукт'],
+  mealCarbs:['Meal carbs','Вуглеводи за прийом їжі'],
+  basis_cooked:['Cooked','Готовий'], basis_raw:['Raw','Сирий'], basis_dry:['Dry','Сухий'],
+  basis_drained:['Drained','Без рідини'], basis_as_sold:['As sold','У вигляді продажу'],
 };
 
 async function compressedPhoto(file) {
@@ -120,6 +123,8 @@ export function PhotoLog({base,t,lang,date,now,dateNow,timestamp,macro,Slot,writ
     write('log_food',{idempotency_key:retry.current.key,entries},close);
   }
 
+  const knownCarbs = items?.flatMap(item=>item.macros.carbs ? [item.macros.carbs] : []) ?? [];
+  const carbSubtotal = knownCarbs.reduce((total,range)=>({min:total.min+range.min,max:total.max+range.max}),{min:0,max:0});
   if (items) return <div className="editor sheet-form photo-review">
     <div className="between photo-review-title"><h3>{t('readyEstimate')}</h3>
       <button className="plain" type="button" disabled={busy} onClick={()=>{setEditing(null);setItems(null);}}>{t('wantChange')}</button></div>
@@ -131,7 +136,7 @@ export function PhotoLog({base,t,lang,date,now,dateNow,timestamp,macro,Slot,writ
         }} /> : <>
       <div><strong>{item.name}</strong><small>{item.amount ? item.amount.measured
         ? item.amount.grams+' '+t('gram') : '≈ '+item.amount.min+'–'+item.amount.max+' '+t('gram')+(item.amount.typical?' · '+t('typicalPortion'):'')
-        : t('unknownAmount')}</small></div>
+        : t('unknownAmount')}{item.basis?' · '+t('basis_'+item.basis):''}</small></div>
       <div className="estimate-macro"><strong>{macro(item.macros.carbs,lang,t('gram'))}</strong><small>{t('carbs')}</small></div>
       <div className="estimate-actions">
         <button type="button" className="icon entry-edit" aria-label={t('editItem')+' '+item.name} disabled={busy || editing!=null}
@@ -143,9 +148,15 @@ export function PhotoLog({base,t,lang,date,now,dateNow,timestamp,macro,Slot,writ
         {macro(item.macros.kcal,lang,t('kcalUnit'))} · {t('protein')} {macro(item.macros.protein,lang,t('gram'))} · {t('fat')} {macro(item.macros.fat,lang,t('gram'))}
       </small>
       {item.reference && <small className="estimate-reference">{item.reference}</small>}
+      {item.source==='estimate' && <small className="estimate-reference">{t('modelNutrition')}</small>}
+      {item.assumption && <small className="estimate-reference">{t('mealAssumption')} · {item.assumption}</small>}
       {item.customNutrition && <small className="estimate-reference">{t('manualNutrition')}</small>}
       </>}
     </li>)}</ul>
+    {items.length>1 && <p className="estimate-summary">
+      {t('mealCarbs')} · {knownCarbs.length===items.length ? macro(carbSubtotal,lang,t('gram'))
+        : t('unknownCarbs')+(knownCarbs.length?' · '+t('subtotal')+' '+macro(carbSubtotal,lang,t('gram')):'')}
+    </p>}
     <details className="extra-fields"><summary>{t('optionalDetails')}</summary><div className="fields">
       <Slot t={t} value={slot} onChange={setSlot} /><label>{t('time')}<input type="time" value={time} onChange={e=>setTime(e.target.value)} /></label>
     </div></details>

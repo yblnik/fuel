@@ -165,7 +165,8 @@ function FoodForm({ entry,date,t,plan,close,write,busy,message }) {
           const updated = await resolveMealItem(base,{name:name.trim(),grams:weight,measured},controller.signal);
           const corrected = estimateEntry({...updated,macros:nutritionOverride(updated.macros,values),customNutrition:manualNutrition},
             t,entry.confidence==='photo_estimate');
-          const generated = [...generatedAmount,...photoLabels.nutritionSource,...mealItemLabels.manualNutrition];
+          const generated = [...generatedAmount,...photoLabels.nutritionSource,...mealItemLabels.manualNutrition,
+            ...mealItemLabels.modelNutrition,...mealItemLabels.mealAssumption];
           const originalNote = entry.note?.split('\n').filter(line=>!generated.some(label=>line===label || line.startsWith(label+' '))).join('\n');
           Object.assign(changes,corrected,{
             note:[originalNote,corrected.note].filter(Boolean).join('\n') || null,
