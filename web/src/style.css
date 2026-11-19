@@ -272,9 +272,12 @@ summary { cursor: pointer; font-weight: 700; }
 }
 .estimate-item small { display: block; margin-top: 2px; color: var(--muted); }
 .estimate-item strong { overflow-wrap: anywhere; }
-.estimate-reference { grid-column: 1 / -1; }
+.estimate-details { grid-column: 1 / -1; }
+.estimate-details summary, .estimate-summary summary { color: var(--muted); font-size: .82rem; font-weight: 620; padding: 5px 0; }
 .estimate-macro { text-align: right; }
-.estimate-summary { margin: 0; font-weight: 650; }
+.estimate-summary { padding: 9px 12px; border-radius: 12px; background: var(--soft); font-weight: 670; }
+.estimate-summary strong { font-size: 1.23rem; }
+.estimate-summary small { color: var(--muted); font-weight: 550; }
 .estimate-actions { display: flex; }
 .estimate-item-form { grid-column: 1 / -1; padding: 4px 5px 4px 0; }
 .item-portion-fields { align-items: end; }

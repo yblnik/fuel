@@ -10,7 +10,7 @@ Tap **Quick add** to take or choose a photo. Add any food names, weights or prep
 
 By default, the VPS processes photos in memory with its local llama.cpp service. Expand **Meal AI** to change the effort or select **ChatGPT via Codex** after the one-time account connection. Both options return the estimate in Fuel. Fuel remembers the selection on this device.
 
-The meal prompt gives the note priority, separates sides and toppings, and asks for the edible portion. A trailing gram correction such as `25*` on a new line updates the last clearly stated weight. ChatGPT can estimate a portion range and the nutrition for a mixed dish when the catalog and published references lack a match. Fuel labels those estimates and shows the meal's carb range before saving.
+The meal prompt gives the note priority, includes built-in toppings with the dish, separates standalone sides, and asks for the edible portion. A trailing gram correction such as `25*` on a new line updates the last clearly stated weight. ChatGPT can estimate a portion range and the nutrition for a mixed dish when the catalog and published references lack a match. Fuel shows one carb number per food and for the meal. An approximate number uses the midpoint of its recorded range. Open **Nutrition details** or **Carb range** to see the underlying estimate.
 
 The personal Codex worker uses the official CLI and a dedicated account on the VPS. It checks the available subscription allowance and accepts requests only when Codex reports no spendable credits. Requests using it send the submitted photo and note to OpenAI. The worker has no diary database access. [Codex authentication](https://learn.chatgpt.com/docs/auth)
 

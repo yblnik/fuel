@@ -6,6 +6,7 @@ import { Icon, Sheet } from './ui.jsx';
 import { PhotoLog, photoLabels } from './photo-log.jsx';
 import { mealAiLabels, useMealAi } from './meal-ai.jsx';
 import { estimateEntry, mealItemLabels, nutritionOverride, PortionNutrition, resolveMealItem } from './meal-item.jsx';
+import { carbEstimate, hasRange, macro } from './nutrition-format.js';
 
 const base = '/fuel-private';
 const native = document.documentElement.hasAttribute('data-native');
@@ -64,11 +65,6 @@ function timestamp(day, time) {
     return Date.parse(wall + (offset || 'Z'));
   };
   return new Date(convert(convert(Date.parse(wall+'Z')))).toISOString();
-}
-function macro(range, lang, unit = '') {
-  if (range?.min == null) return '—';
-  const n = new Intl.NumberFormat(lang,{maximumFractionDigits:1});
-  return n.format(range.min) + (range.min === range.max ? '' : '–' + n.format(range.max)) + (unit ? ' ' + unit : '');
 }
 async function api(tool, input, signal) {
   const response = await fetch(base + '/api/' + tool,{
@@ -236,9 +232,12 @@ function Entry({ row,t,lang,date,write,edit }) {
     <div className="entry-line"><div className="entry-description"><strong>{row.display_name ?? row.free_text}</strong>
       <div className="muted">{[row.effective_grams == null ? null : row.effective_grams+' '+t('gram'),
         row.eaten_at ? timeText(row.eaten_at) : null,row.status==='eaten' ? null : t(row.status)].filter(Boolean).join(' · ')}</div></div>
-      <div className="carbs"><strong>{macro(row.macros.carbs,lang,t('gram'))}</strong><small>{t('carbs')}</small></div>
+      <div className="carbs"><strong>{carbEstimate(row.macros.carbs,lang,t('gram'))}</strong><small>{t('carbs')}</small></div>
       <button className="icon entry-edit" aria-label={t('edit')} onClick={()=>edit(row)}><Icon name="edit" size={17} /></button></div>
-    {row.note && <details><summary>{t('note')}</summary><p>{row.note}</p></details>}
+    {(row.note || hasRange(row.macros.carbs)) && <details><summary>{t(hasRange(row.macros.carbs)?'nutritionDetails':'note')}</summary>
+      {hasRange(row.macros.carbs) && <p>{t('carbRange')} · {macro(row.macros.carbs,lang,t('gram'))}</p>}
+      {row.note && <p>{row.note}</p>}
+    </details>}
     {['pending','planned'].includes(row.status) && <div className="actions compact">
         <button className="secondary" onClick={()=>resolve('eaten')}>{t('eaten')}</button>
         <button className="secondary" onClick={()=>resolve('skipped')}>{t('skipped')}</button>
@@ -254,8 +253,10 @@ function Nutrition({ day, t, lang }) {
   return <section className="totals" aria-label={t('totals')}>
     <div className="hero-top"><div>
       <h2>{t('carbs')}</h2>
-      <strong className="hero-value">{macro(carbs,lang)}{carbs.min!=null && <small>{t('gram')}</small>}</strong>
-      {!!carbs.known_subtotal && <p className="hero-subtotal">{t('subtotal')} {macro(carbs.known_subtotal,lang,t('gram'))}</p>}
+      <strong className="hero-value">{carbEstimate(carbs,lang)}{carbs.min!=null && <small>{t('gram')}</small>}</strong>
+      {!!carbs.known_subtotal && <p className="hero-subtotal">{t('subtotal')} {carbEstimate(carbs.known_subtotal,lang,t('gram'))}</p>}
+      {hasRange(carbs) && <details className="hero-subtotal"><summary>{t('carbRange')}</summary>
+        <p>{macro(carbs,lang,t('gram'))}</p></details>}
     </div><span className="hero-icon"><Icon name="meal" size={25} /></span></div>
     <div className="totals-grid">{['kcal','protein','fat'].map(key=><div key={key}>
       <span>{t(key)}</span><strong>{macro(day.totals[key],lang,t(key==='kcal'?'kcalUnit':'gram'))}</strong>
@@ -279,7 +280,7 @@ function Diary(props) {
         <p>{t('empty')}</p><button className="secondary" onClick={()=>edit(null)}>{t('firstMeal')}</button></div>}
       {day.slots.map(group=><section className="panel meal" key={group.slot}>
         <header className="between"><div className="meal-heading"><span className="meal-icon"><Icon name="meal" size={18} /></span><h2>{t(group.slot)}</h2></div>
-          <span className="meal-total">{macro(group.totals.carbs,lang,t('gram'))}</span></header>
+          <span className="meal-total">{carbEstimate(group.totals.carbs,lang,t('gram'))}</span></header>
         <ul>{group.entries.map(row=><Entry key={row.id} row={row} {...props} />)}</ul>
       </section>)}
       {!!pending.length && <details className="panel pending-card"><summary><Icon name="clock" size={18} />{t('pendingReview')}</summary><div className="actions compact">
@@ -471,7 +472,7 @@ function App() {
     {editor && <Sheet title={t(editor.entry?'edit':editor.plan?'addPlan':'add')} t={t} close={()=>setEditor(null)}>
       {editor.entry || editor.plan || editor.manual
         ? <FoodForm {...shared} {...editor} close={()=>setEditor(null)} busy={busy} message={message} />
-        : <PhotoLog {...shared} base={base} macro={macro} Slot={Slot} dateNow={dateNow} now={()=>timeText(new Date())}
+        : <PhotoLog {...shared} base={base} Slot={Slot} dateNow={dateNow} now={()=>timeText(new Date())}
           timestamp={timestamp} close={()=>setEditor(null)} busy={busy} message={message}
           useCatalog={()=>setEditor(current=>({...current,manual:true}))} />}
     </Sheet>}
