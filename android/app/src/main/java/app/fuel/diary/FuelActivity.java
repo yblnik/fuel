@@ -12,11 +12,14 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.provider.MediaStore;
+import android.util.Base64;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.webkit.CookieManager;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
+import android.webkit.WebMessage;
+import android.webkit.WebMessagePort;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
@@ -26,6 +29,7 @@ import android.widget.FrameLayout;
 import android.widget.Toast;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Arrays;
@@ -35,6 +39,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
+import org.json.JSONException;
+import org.json.JSONObject;
 
 public final class FuelActivity extends Activity {
     private static final String HOST = "resalecommunity.store";
@@ -60,6 +66,7 @@ public final class FuelActivity extends Activity {
     private WebView web;
     private ValueCallback<Uri[]> fileCallback;
     private Uri capturedPhoto;
+    private WebMessagePort sharePort;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -151,6 +158,7 @@ public final class FuelActivity extends Activity {
 
         @Override
         public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+            closeSharePort();
             Uri uri = Uri.parse(url);
             if (!fuel(uri) || !ROOT.equals(uri.getEncodedPath())) return;
             view.stopLoading();
@@ -161,6 +169,58 @@ public final class FuelActivity extends Activity {
         @Override
         public void onPageFinished(WebView view, String url) {
             CookieManager.getInstance().flush();
+            if (shell(Uri.parse(url)) && shell(Uri.parse(view.getUrl() == null ? "" : view.getUrl()))) connectSharePort();
+        }
+    }
+
+    private static boolean shell(Uri uri) {
+        return fuel(uri) && SHELL.equals(uri.getEncodedPath());
+    }
+
+    private void closeSharePort() {
+        if (sharePort == null) return;
+        sharePort.close();
+        sharePort = null;
+    }
+
+    private void connectSharePort() {
+        closeSharePort();
+        WebMessagePort[] ports = web.createWebMessageChannel();
+        sharePort = ports[0];
+        sharePort.setWebMessageCallback(new WebMessagePort.WebMessageCallback() {
+            @Override
+            public void onMessage(WebMessagePort port, WebMessage message) {
+                String current = web.getUrl();
+                if (port == sharePort && current != null && shell(Uri.parse(current))) shareMeal(message.getData());
+            }
+        });
+        web.postWebMessage(new WebMessage("fuel-meal-share", new WebMessagePort[] { ports[1] }), Uri.parse(ORIGIN));
+    }
+
+    private void shareMeal(String payload) {
+        if (payload == null || payload.length() > 741_000) return;
+        try {
+            JSONObject data = new JSONObject(payload);
+            String prompt = data.getString("prompt");
+            String photo = data.getString("photo");
+            String prefix = "data:image/jpeg;base64,";
+            if (prompt.trim().isEmpty() || prompt.length() > 2500 || !photo.startsWith(prefix)) return;
+            byte[] bytes = Base64.decode(photo.substring(prefix.length()), Base64.DEFAULT);
+            if (bytes.length < 3 || bytes.length > 550_000
+                    || bytes[0] != (byte) 0xff || bytes[1] != (byte) 0xd8 || bytes[2] != (byte) 0xff) return;
+            Uri image = MealPhotoProvider.allocate(this);
+            try (OutputStream output = getContentResolver().openOutputStream(image, "w")) {
+                if (output == null) throw new IOException("Image cache is unavailable");
+                output.write(bytes);
+            }
+            Intent share = new Intent(Intent.ACTION_SEND).setType("image/jpeg")
+                    .putExtra(Intent.EXTRA_TEXT, prompt)
+                    .putExtra(Intent.EXTRA_STREAM, image)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            share.setClipData(ClipData.newRawUri("Meal photo", image));
+            startActivity(Intent.createChooser(share, null));
+        } catch (IOException | JSONException | RuntimeException unavailable) {
+            Toast.makeText(this, R.string.share_unavailable, Toast.LENGTH_SHORT).show();
         }
     }
 
@@ -246,6 +306,7 @@ public final class FuelActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        closeSharePort();
         if (fileCallback != null) fileCallback.onReceiveValue(null);
         ((FrameLayout) web.getParent()).removeView(web);
         web.destroy();

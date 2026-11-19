@@ -1,3 +1,4 @@
 <resources>
     <string name="export_unavailable">Could not download this export.</string>
+    <string name="share_unavailable">Could not share the meal photo.</string>
 </resources>

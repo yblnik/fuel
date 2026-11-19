@@ -7,7 +7,6 @@ import { nutrients } from '../domain/macros.js';
 import type { Basis } from '../domain/model.js';
 import { mealReferences } from './meal-references.js';
 import { referenceKey } from './meal-reference-key.js';
-import { observeCloudMeal, type CloudMealAi } from './meal-ai.js';
 
 const responseSchema = z.strictObject({
   items: z.array(z.strictObject({
@@ -88,7 +87,17 @@ function macroRanges(profile: Profile | undefined, amount: ReturnType<typeof por
   return { kcal: range('kcal'), protein: range('protein'), carbs: range('carbs'), fat: range('fat') };
 }
 
-export async function estimateMeal(db: Database, input: { note: string; lang: 'en' | 'uk'; photo?: Buffer; engine?: CloudMealAi },
+export function parseChatEstimate(result: string) {
+  const json = result.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i, '$1');
+  try {
+    const parsed = responseSchema.safeParse(JSON.parse(json));
+    return parsed.success ? parsed.data.items : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function estimateMeal(db: Database, input: { note: string; lang?: 'en' | 'uk'; photo?: Buffer; detected?: Item[] },
   request = fetch) {
   const catalog = await db.select({
     id: foods.id, name: foods.name, aliases: foods.aliases, basis: foods.basis,
@@ -97,7 +106,7 @@ export async function estimateMeal(db: Database, input: { note: string; lang: 'e
   const stated = statedItems(input.note, catalog);
   const measured = new Map(stated.map((item) => [groupKey(item), item]));
   const onlyStated = stated.length > 0 && /\b(?:ate|had) only\b|\bonly(?=[.!;]|$)|\b(?:skip(?:ped)?|did not eat) (?:the )?(?:sides|rest)\b|(?:^|\s)(?:з’їв|з'їв) (?:лише|тільки)\s/i.test(input.note);
-  const detected = onlyStated ? [] : await observeMeal(input, request);
+  const detected = onlyStated ? [] : input.detected ?? await observeMeal(input, request);
   const seen = new Set<string>();
   const unique = [...stated, ...detected.filter((item) => !measured.has(groupKey(item)))].filter((item) => {
     const key = comparisonKey(item.food);
@@ -118,12 +127,8 @@ export async function estimateMeal(db: Database, input: { note: string; lang: 'e
   }) };
 }
 
-async function observeMeal(input: { note: string; photo?: Buffer; engine?: CloudMealAi }, request: typeof fetch) {
+async function observeMeal(input: { note: string; photo?: Buffer }, request: typeof fetch) {
   const prompt = instructions + '\nUser note: ' + JSON.stringify(input.note);
-  if (input.engine) {
-    const detected = await observeCloudMeal(input.engine, prompt, input.photo, request);
-    return responseSchema.parse(detected).items;
-  }
   const response = await request('http://127.0.0.1:8814/v1/chat/completions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

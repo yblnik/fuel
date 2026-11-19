@@ -251,16 +251,12 @@ summary { cursor: pointer; font-weight: 700; }
 .meal-photo-preview button { position: absolute; inset: 8px 8px auto auto; }
 .photo-form textarea { min-height: 78px; }
 .meal-ai-picker summary small { display: block; margin: 3px 0 0 17px; color: var(--muted); font-weight: 550; }
-.ai-fields, .ai-key, .meal-ai-settings { display: grid; gap: 9px; }
+.ai-fields, .chat-handoff { display: grid; gap: 9px; }
 .ai-fields { margin-top: 10px; }
-.ai-fields .fields { margin-top: 0; }
-.ai-fields label, .ai-fields select { min-width: 0; }
-.ai-key { padding-top: 8px; }
-.ai-key p, .ai-disclosure { font-size: .86rem; margin: 0; }
-.ai-key p:not(.form-error), .ai-disclosure { color: var(--muted); }
-.ai-key-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
-.ai-key-actions a { display: inline-flex; align-items: center; min-height: var(--tap); font-weight: 650; }
-.ai-key > button { justify-self: start; }
+.chat-handoff p { font-size: .86rem; margin: 0; }
+.chat-handoff p:not(.form-error) { color: var(--muted); }
+.chat-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.chat-actions a { display: inline-flex; align-items: center; min-height: var(--tap); font-weight: 650; }
 .photo-footer button.plain { min-height: 44px; margin-top: 5px; font-size: .87rem; }
 .estimation-status { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: .9rem; }
 .photo-review-title { min-height: 36px; }

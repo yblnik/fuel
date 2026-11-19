@@ -1,144 +1,117 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 
 export const mealAiLabels = {
-  mealAi:['Meal AI','ШІ для оцінки їжі'], aiProvider:['Provider','Провайдер'], aiModel:['Model','Модель'],
-  aiEffort:['Effort','Рівень міркування'],
-  local:['On-server AI','ШІ на сервері'], openai:['ChatGPT (OpenAI)','ChatGPT (OpenAI)'], anthropic:['Claude (Anthropic)','Claude (Anthropic)'],
-  standard:['Standard','Стандартний'], none:['None','Без міркування'], low:['Low','Низький'], medium:['Medium','Середній'],
-  high:['High','Високий'], xhigh:['Extra high','Дуже високий'], max:['Maximum','Максимальний'],
-  aiNone:['Add an API key to use this provider.','Додайте ключ API, щоб використовувати цей сервіс.'],
-  aiSendOpenai:['Estimate sends this photo and note to OpenAI.','Фото й примітка буде надіслано до OpenAI для оцінки.'],
-  aiSendClaude:['Estimate sends this photo and note to Anthropic.','Фото й примітка буде надіслано до Anthropic для оцінки.'],
-  aiApiKey:['API key','Ключ API'], aiGetKey:['Get an API key','Отримати ключ API'],
-  aiSaveKey:['Save key','Зберегти ключ'], aiRemoveKey:['Remove key','Видалити ключ'],
-  aiKeySaved:['Key saved','Ключ збережено'], aiKeyMissing:['No key saved','Ключ не збережено'],
-  aiKeyError:['Couldn’t update the API key. Check it and try again.','Не вдалося оновити ключ API. Перевірте його й повторіть спробу.'],
-  aiKeyRejected:['The provider rejected the key or access to this model. Check the key in Settings.','Сервіс відхилив ключ або доступ до моделі. Перевірте ключ у налаштуваннях.'],
-  aiRateLimited:['The provider reached its rate or usage limit. Try again or change providers.','Досягнуто ліміту сервісу. Спробуйте ще раз або змініть провайдера.'],
-  aiFailed:['The provider couldn’t finish the estimate. Try again or change models.','Сервіс не завершив оцінку. Спробуйте ще раз або змініть модель.'],
-  aiUnavailable:['Cloud AI setup is temporarily unavailable.','Налаштування хмарного ШІ тимчасово недоступне.'],
+  mealAi:['Meal AI','ШІ для оцінки їжі'], chatProvider:['Provider','Провайдер'],
+  local:['On-server AI','ШІ на сервері'], openai:['ChatGPT','ChatGPT'], anthropic:['Claude','Claude'],
+  chatControls:['Use your subscription. Choose the model and effort in the chat.','Використайте свою підписку й оберіть модель та рівень міркування у чаті.'],
+  shareMeal:['Share photo and prompt','Поділитися фото й запитом'],
+  copyPrompt:['Copy prompt','Скопіювати запит'], promptCopied:['Prompt copied','Запит скопійовано'],
+  showPrompt:['View prompt','Переглянути запит'],
+  openOpenai:['Open ChatGPT','Відкрити ChatGPT'], openAnthropic:['Open Claude','Відкрити Claude'],
+  chatInstructions:['Send the prompt with your photo, then copy the JSON reply back here.','Надішліть запит із фото, а потім скопіюйте сюди відповідь у форматі JSON.'],
+  chatResult:['Paste the JSON reply','Вставте відповідь у форматі JSON'],
+  reviewChat:['Review estimate','Переглянути оцінку'],
+  chatInvalid:['Copy the entire JSON block from the chat and paste it here.','Скопіюйте весь блок JSON із чату та вставте його сюди.'],
+  shareFailed:['Couldn’t share the photo. Copy the prompt and attach the photo in the chat.','Не вдалося поділитися фото. Скопіюйте запит і прикріпіть фото в чаті.'],
+  saveChatPhoto:['Save photo for chat','Зберегти фото для чату'],
+};
+
+const chats = {
+  openai: { url:'https://chatgpt.com/', open:'openOpenai' },
+  anthropic: { url:'https://claude.ai/new', open:'openAnthropic' },
 };
 const storageKey = 'fuel-meal-ai';
-const fallback = {
-  default: {provider:'local',model:'qwen3.5-0.8b',effort:'standard'},
-  providers: [{id:'local',connected:true,models:[{id:'qwen3.5-0.8b',label:'Qwen3.5 0.8B',efforts:['standard']}]}],
-  enabled: false,
-};
-const keyPages = {
-  openai:'https://platform.openai.com/api-keys',
-  anthropic:'https://platform.claude.com/settings/keys',
-};
-const preferredEffort = model => model.efforts.includes('low') ? 'low' : model.efforts[0];
-
-export function useMealAi(base) {
-  const [options,setOptions] = useState(null);
-  const [failed,setFailed] = useState(false);
-  const [saved,setSaved] = useState(()=>{
-    try { return JSON.parse(localStorage.getItem(storageKey)); }
-    catch { return null; }
+let nativePort;
+if (document.documentElement.hasAttribute('data-native')) {
+  window.addEventListener('message',event=>{
+    if (event.data==='fuel-meal-share' && event.ports.length===1) nativePort = event.ports[0];
   });
-  useEffect(()=>{
-    const controller = new AbortController();
-    fetch(base+'/api/meal-ai',{signal:controller.signal}).then(response=>{
-      if (!response.ok) throw new Error();
-      return response.json();
-    }).then(setOptions).catch(()=>{
-      if (!controller.signal.aborted) setFailed(true);
-    });
-    return ()=>controller.abort();
-  },[base]);
-
-  const config = options ?? fallback;
-  const provider = config.providers.find(option=>option.id===saved?.provider);
-  const model = provider?.models.find(option=>option.id===saved?.model);
-  const selection = model?.efforts.includes(saved.effort) ? saved : config.default;
-  function choose(next) {
-    setSaved(next);
-    localStorage.setItem(storageKey,JSON.stringify(next));
-  }
-  async function updateKey(provider,key) {
-    const response = await fetch(base+'/api/meal-ai/key',{
-      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({provider,key}),
-    });
-    if (!response.ok) throw new Error();
-    const updated = await response.json();
-    setOptions(current=>current ? {
-      ...current, providers:current.providers.map(option=>option.id===provider
-        ? updated.providers.find(next=>next.id===provider) : option),
-    } : updated);
-  }
-  return {config,selection,choose,updateKey,loading:!options && !failed};
 }
 
-function AiKey({id,ai,t,disabled=false}) {
-  const [key,setKey] = useState('');
-  const [working,setWorking] = useState(false);
-  const [error,setError] = useState(false);
-  const connected = ai.config.providers.find(option=>option.id===id).connected;
-  async function submit(value) {
-    setWorking(true);setError(false);
-    try { await ai.updateKey(id,value);setKey(''); }
-    catch { setError(true); }
-    finally { setWorking(false); }
+export function useMealAi() {
+  const [provider,setProvider] = useState(()=>{
+    try {
+      const saved = JSON.parse(localStorage.getItem(storageKey));
+      return Object.hasOwn(chats,saved?.provider) ? saved.provider : 'local';
+    } catch { return 'local'; }
+  });
+  return {
+    provider,
+    choose(next) {
+      setProvider(next);
+      localStorage.setItem(storageKey,JSON.stringify({provider:next}));
+    },
+  };
+}
+
+export function MealAiPicker({ai,t,disabled,onChange}) {
+  return <details className="extra-fields meal-ai-picker">
+    <summary>{t('mealAi')}<small>{t(ai.provider)}</small></summary>
+    <label className="ai-fields">{t('chatProvider')}
+      <select value={ai.provider} disabled={disabled} onChange={event=>{
+        ai.choose(event.target.value);
+        onChange();
+      }}>{['local',...Object.keys(chats)].map(id=><option value={id} key={id}>{t(id)}</option>)}</select>
+    </label>
+  </details>;
+}
+
+function photoData(photo) {
+  return new Promise((resolve,reject)=>{
+    const reader = new FileReader();
+    reader.onload = ()=>resolve(reader.result);
+    reader.onerror = reject;
+    reader.readAsDataURL(photo);
+  });
+}
+
+export function ChatHandoff({provider,t,note,photo,preview,result,setResult,waiting}) {
+  const [copied,setCopied] = useState('');
+  const [showPrompt,setShowPrompt] = useState(false);
+  const [shareFailed,setShareFailed] = useState(false);
+  const chat = chats[provider];
+  const prompt = [
+    'Estimate the meal I ate from the attached photo and/or my note. My note takes priority.',
+    'Use short English food names and edible portion weights in grams. Keep stated weights and preparation details. Include up to six foods. Use null for an unknown weight and an empty items array if there is no meal information.',
+    'Reply with exactly one JSON code block so I can copy it into Fuel. Use this shape and replace the example with the actual meal:',
+    '{"items":[{"food":"cooked chicken","grams":120}]}',
+    'My meal note: ' + (note.trim() || '(none)'),
+  ].join('\n\n');
+  const files = photo ? [new File([photo],'meal.jpg',{type:'image/jpeg'})] : [];
+  const canShare = files.length > 0 && (nativePort || navigator.canShare?.({files}));
+  const native = document.documentElement.hasAttribute('data-native');
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(prompt);
+      setCopied(prompt);
+    } catch { setShowPrompt(true); }
   }
-  return <div className="ai-key">
-    <p role="status">{t(connected?'aiKeySaved':'aiKeyMissing')}</p>
-    {connected ? <button type="button" className="secondary"
-      disabled={disabled || working} onClick={()=>submit(null)}>{t('aiRemoveKey')}</button>
-      : <>
-        <label>{t('aiApiKey')}
-          <input type="password" autoComplete="off" autoCapitalize="none" spellCheck={false}
-            maxLength={512} disabled={disabled || working || !ai.config.enabled} value={key}
-            onChange={event=>setKey(event.target.value)} onKeyDown={event=>{if (event.key==='Enter') event.preventDefault();}} />
-        </label>
-        <div className="ai-key-actions">
-          <button type="button" className="secondary" disabled={disabled || working || !ai.config.enabled || key.trim().length<20}
-            onClick={()=>submit(key.trim())}>{t('aiSaveKey')}</button>
-          <a href={keyPages[id]} target="_blank" rel="noopener noreferrer">{t('aiGetKey')}</a>
-        </div>
-      </>}
-    {error && <p className="form-error" role="alert">{t('aiKeyError')}</p>}
+
+  async function share() {
+    setShareFailed(false);
+    try {
+      if (nativePort) nativePort.postMessage(JSON.stringify({prompt,photo:await photoData(photo)}));
+      else await navigator.share({files,text:prompt});
+    } catch (error) {
+      if (error.name!=='AbortError') setShareFailed(true);
+    }
+  }
+
+  return <div className="chat-handoff">
+    <p>{t('chatControls')}</p>
+    <p>{t('chatInstructions')}</p>
+    {canShare && <button type="button" className="secondary" disabled={waiting} onClick={share}>{t('shareMeal')}</button>}
+    {shareFailed && <p className="form-error" role="alert">{t('shareFailed')}</p>}
+    <div className="chat-actions">
+      <button type="button" className="secondary" disabled={waiting} onClick={copy}>{t(copied===prompt?'promptCopied':'copyPrompt')}</button>
+      <a href={chat.url} target={native?undefined:'_blank'} rel="noopener noreferrer">{t(chat.open)}</a>
+      {preview && !native && <a href={preview} download="meal.jpg">{t('saveChatPhoto')}</a>}
+    </div>
+    {showPrompt && <label>{t('showPrompt')}<textarea readOnly value={prompt} onFocus={event=>event.target.select()} /></label>}
+    <label>{t('chatResult')}
+      <textarea maxLength={12000} value={result} disabled={waiting} placeholder='{"items":[…]}'
+        onChange={event=>setResult(event.target.value)} />
+    </label>
   </div>;
-}
-
-export function MealAiSettings({ai,t}) {
-  return <section className="panel meal-ai-settings">
-    <h2>{t('mealAi')}</h2>
-    {ai.loading ? <span className="loader" role="status" aria-label={t('mealAi')} />
-      : !ai.config.enabled && <p>{t('aiUnavailable')}</p>}
-    {ai.config.providers.filter(option=>option.id!=='local').map(option=>
-      <details className="extra-fields" key={option.id}><summary>{t(option.id)}</summary>
-        <AiKey id={option.id} ai={ai} t={t} />
-      </details>)}
-  </section>;
-}
-
-export function MealAiPicker({ai,t,disabled}) {
-  const {config,selection,choose} = ai;
-  const provider = config.providers.find(option=>option.id===selection.provider);
-  const model = provider.models.find(option=>option.id===selection.model);
-  return <>
-    <details className="extra-fields meal-ai-picker">
-      <summary>{t('mealAi')}<small>{t(provider.id)} · {model.label} · {t(selection.effort)}</small></summary>
-      <div className="ai-fields">
-        <label>{t('aiProvider')}<select value={provider.id} disabled={disabled} onChange={event=>{
-          const next = config.providers.find(option=>option.id===event.target.value);
-          choose({provider:next.id,model:next.models[0].id,effort:preferredEffort(next.models[0])});
-        }}>{config.providers.map(option=><option key={option.id} value={option.id}>{t(option.id)}</option>)}</select></label>
-        <div className="fields">
-          <label>{t('aiModel')}<select value={model.id} disabled={disabled} onChange={event=>{
-            const next = provider.models.find(option=>option.id===event.target.value);
-            const effort = next.efforts.includes(selection.effort) ? selection.effort : preferredEffort(next);
-            choose({provider:provider.id,model:next.id,effort});
-          }}>{provider.models.map(option=><option key={option.id} value={option.id}>{option.label}</option>)}</select></label>
-          <label>{t('aiEffort')}<select value={selection.effort} disabled={disabled}
-            onChange={event=>choose({...selection,effort:event.target.value})}>
-            {model.efforts.map(effort=><option key={effort} value={effort}>{t(effort)}</option>)}</select></label>
-        </div>
-        {provider.id!=='local' && !provider.connected && <AiKey key={provider.id} id={provider.id} ai={ai} t={t} disabled={disabled} />}
-      </div>
-    </details>
-    {provider.id!=='local' && <p className="ai-disclosure">{t(!provider.connected?'aiNone'
-      : provider.id==='openai'?'aiSendOpenai':'aiSendClaude')}</p>}
-  </>;
 }

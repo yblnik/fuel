@@ -4,7 +4,7 @@ import './style.css';
 import { GlucosePanel, glucoseLabels } from './glucose.jsx';
 import { Icon, Sheet } from './ui.jsx';
 import { PhotoLog, photoLabels } from './photo-log.jsx';
-import { MealAiSettings, mealAiLabels, useMealAi } from './meal-ai.jsx';
+import { mealAiLabels, useMealAi } from './meal-ai.jsx';
 
 const base = '/fuel-private';
 const native = document.documentElement.hasAttribute('data-native');
@@ -342,7 +342,7 @@ function Glucose(props) {
   return <><div className="section-top"><h1>{t('glucose')}</h1></div><DayPicker {...props} />
     <Read state={state} t={t} reload={reload}>{day=><GlucosePanel {...props} day={day} useRead={useRead} timestamp={timestamp} />}</Read></>;
 }
-function Settings({lang,setLang,t,write,ai}) {
+function Settings({lang,setLang,t,write}) {
   const iphone = /iPhone|iPad/.test(navigator.userAgent) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
   return <>
     <div className="section-top"><h1>{t('settings')}</h1></div>
@@ -351,7 +351,6 @@ function Settings({lang,setLang,t,write,ai}) {
       <div className="language-pick">{[['en','English'],['uk','Українська']].map(([id,name])=>
         <button key={id} lang={id} aria-pressed={lang===id} onClick={()=>setLang(id)}>{name}</button>)}</div>
     </section>
-    <MealAiSettings ai={ai} t={t} />
     <section className="panel settings-card">
       <h2>{t('downloads')}</h2>
       <a href={base+'/api/export?format=json'}><Icon name="download" size={20} />{t('export')} JSON</a>
@@ -372,7 +371,7 @@ function currentTab() {
   return [...tabs,'settings'].includes(hash) ? hash : window.location.search.includes('dexcom=') ? 'glucose' : 'diary';
 }
 function App() {
-  const ai = useMealAi(base);
+  const ai = useMealAi();
   const [lang,setLang] = useState(()=>localStorage.getItem('fuel-language')==='uk'?'uk':'en');
   const [tab,setTab] = useState(currentTab);
   const [date,setDate] = useState(dateNow);

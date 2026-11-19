@@ -1,3 +1,4 @@
 <resources>
     <string name="export_unavailable">Не вдалося завантажити експорт.</string>
+    <string name="share_unavailable">Не вдалося поділитися фото їжі.</string>
 </resources>
