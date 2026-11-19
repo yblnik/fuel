@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Icon } from './ui.jsx';
+import { MealAiPicker } from './meal-ai.jsx';
 
 export const photoLabels = {
   takePhoto:['Take photo','Зробити фото'], pickPhoto:['Choose photo','Обрати фото'],
@@ -40,7 +41,11 @@ async function compressedPhoto(file) {
 const initialMeal = hour => hour < 5 ? 'other' : hour < 9 ? 'breakfast' : hour < 11 ? 'school_1'
   : hour < 13 ? 'school_2' : hour < 16 ? 'lunch' : hour < 18 ? 'snack' : hour < 23 ? 'dinner' : 'other';
 
-export function PhotoLog({base,t,lang,date,now,dateNow,timestamp,macro,Slot,write,busy,message,close,useCatalog}) {
+const aiErrors = {
+  ai_not_connected:'aiNone', ai_key_rejected:'aiKeyRejected', ai_rate_limited:'aiRateLimited', ai_failed:'aiFailed',
+};
+
+export function PhotoLog({base,t,lang,date,now,dateNow,timestamp,macro,Slot,write,busy,message,close,useCatalog,ai}) {
   const [photo,setPhoto] = useState(null);
   const [preview,setPreview] = useState(null);
   const [note,setNote] = useState('');
@@ -53,6 +58,8 @@ export function PhotoLog({base,t,lang,date,now,dateNow,timestamp,macro,Slot,writ
   const gallery = useRef(null);
   const request = useRef(null);
   const retry = useRef(null);
+  const connected = ai.config.providers.find(provider=>provider.id===ai.selection.provider).connected;
+  const canEstimate = !waiting && !ai.loading && connected && (photo || note.trim());
   useEffect(() => {
     const url = photo ? URL.createObjectURL(photo) : null;
     setPreview(url);
@@ -73,10 +80,11 @@ export function PhotoLog({base,t,lang,date,now,dateNow,timestamp,macro,Slot,writ
 
   async function estimate(event) {
     event.preventDefault();
-    if ((!photo && !note.trim()) || waiting) return;
+    if (!canEstimate) return;
     const form = new FormData();
     form.set('lang',lang);
     form.set('note',note.trim());
+    for (const [key,value] of Object.entries(ai.selection)) form.set(key,value);
     if (photo) form.set('photo',photo,'meal.jpg');
     const controller = new AbortController();
     request.current = controller;
@@ -84,8 +92,9 @@ export function PhotoLog({base,t,lang,date,now,dateNow,timestamp,macro,Slot,writ
     try {
       const response = await fetch(base+'/api/meal-estimate',{method:'POST',body:form,signal:controller.signal});
       if (!response.ok) {
-        setError(response.status===429 ? 'estimateBusy' : response.status===422 ? 'noFood'
-          : response.status===401 ? 'unauthorized' : 'estimateError');
+        const failure = await response.json().catch(()=>null);
+        setError(aiErrors[failure?.code] ?? (response.status===429 ? 'estimateBusy' : response.status===422 ? 'noFood'
+          : response.status===401 ? 'unauthorized' : 'estimateError'));
         return;
       }
       const estimate = await response.json();
@@ -151,10 +160,11 @@ export function PhotoLog({base,t,lang,date,now,dateNow,timestamp,macro,Slot,writ
     </div>}
     <label>{t('optionalNote')}<textarea maxLength="800" placeholder={t('noteExample')} value={note} disabled={waiting}
       onChange={e=>setNote(e.target.value)} /></label>
+    <MealAiPicker ai={ai} t={t} disabled={waiting || ai.loading} />
     {error && <p className="form-error" role="alert">{t(error)}</p>}
     {waiting && <p className="estimation-status" role="status"><span className="loader" />{t('estimating')}</p>}
     <div className="sheet-footer photo-footer">
-      <button disabled={waiting || (!photo && !note.trim())}>{t('estimateMeal')}</button>
+      <button disabled={!canEstimate}>{t('estimateMeal')}</button>
       <button type="button" className="plain" disabled={waiting} onClick={useCatalog}>{t('useCatalog')}</button>
     </div>
   </form>;

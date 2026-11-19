@@ -7,6 +7,7 @@ import { nutrients } from '../domain/macros.js';
 import type { Basis } from '../domain/model.js';
 import { mealReferences } from './meal-references.js';
 import { referenceKey } from './meal-reference-key.js';
+import { observeCloudMeal, type CloudMealAi } from './meal-ai.js';
 
 const responseSchema = z.strictObject({
   items: z.array(z.strictObject({
@@ -87,7 +88,7 @@ function macroRanges(profile: Profile | undefined, amount: ReturnType<typeof por
   return { kcal: range('kcal'), protein: range('protein'), carbs: range('carbs'), fat: range('fat') };
 }
 
-export async function estimateMeal(db: Database, input: { note: string; lang: 'en' | 'uk'; photo?: Buffer },
+export async function estimateMeal(db: Database, input: { note: string; lang: 'en' | 'uk'; photo?: Buffer; engine?: CloudMealAi },
   request = fetch) {
   const catalog = await db.select({
     id: foods.id, name: foods.name, aliases: foods.aliases, basis: foods.basis,
@@ -117,7 +118,12 @@ export async function estimateMeal(db: Database, input: { note: string; lang: 'e
   }) };
 }
 
-async function observeMeal(input: { note: string; photo?: Buffer }, request: typeof fetch) {
+async function observeMeal(input: { note: string; photo?: Buffer; engine?: CloudMealAi }, request: typeof fetch) {
+  const prompt = instructions + '\nUser note: ' + JSON.stringify(input.note);
+  if (input.engine) {
+    const detected = await observeCloudMeal(input.engine, prompt, input.photo, request);
+    return responseSchema.parse(detected).items;
+  }
   const response = await request('http://127.0.0.1:8814/v1/chat/completions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -131,7 +137,7 @@ async function observeMeal(input: { note: string; photo?: Buffer }, request: typ
       response_format: { type: 'json_schema', schema: responseSchema.toJSONSchema() },
       messages: [
         { role: 'user', content: [
-          { type: 'text', text: instructions + '\nUser note: ' + JSON.stringify(input.note) },
+          { type: 'text', text: prompt },
           ...(input.photo ? [{ type: 'image_url', image_url: { url: 'data:image/jpeg;base64,' + input.photo.toString('base64') } }] : []),
         ] },
       ],

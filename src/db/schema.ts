@@ -16,6 +16,10 @@ export const slot = pgEnum('meal_slot', slots);
 export const confidence = pgEnum('food_confidence', confidences);
 export const status = pgEnum('food_entry_status', statuses);
 
+export const mealAiConnections = pgTable('meal_ai_connections', {
+  provider: text().primaryKey(),
+  credential: text().notNull(),
+});
 
 export const foods = pgTable('foods', {
   ...auditFields(),

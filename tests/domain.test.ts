@@ -13,7 +13,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import type { output } from 'zod';
 import { createApp } from '../src/app.js';
 import { connect } from '../src/db/connect.js';
-import { dexcomConnections, events, foodEntries } from '../src/db/schema.js';
+import { dexcomConnections, events, foodEntries, mealAiConnections } from '../src/db/schema.js';
 import type { FoodEntryInput } from '../src/domain/contracts.js';
 import { createFuel } from '../src/domain/fuel.js';
 import { createDiary } from '../src/domain/diary.js';
@@ -78,7 +78,7 @@ afterAll(async () => {
 beforeEach(async () => {
   const clearDiary = sql`truncate events, food_entries, recipes, foods, profile_kv, meal_plans,
     grocery_items, grocery_lists, handoff_notes, day_notes, exercises, workout_templates, rotation_state,
-    workout_sessions, set_logs, body_notes, owner_sessions, owner_unlock, glucose_readings, dexcom_connections`;
+    workout_sessions, set_logs, body_notes, owner_sessions, owner_unlock, glucose_readings, dexcom_connections, meal_ai_connections`;
   await Promise.all([connection.db.execute(clearDiary), spikeConnection.db.execute(clearDiary)]);
 });
 
@@ -112,6 +112,93 @@ it('calculates a photo meal from known nutrition profiles and carries missing in
   expect((await app.request('/personal/api/meal-estimate', {
     method: 'POST', headers: { Origin: 'https://resalecommunity.store' }, body: form,
   })).status).toBe(401);
+});
+
+it('keeps cloud keys owner-only and uses the chosen provider, model and effort for meal photos', async () => {
+  const origin = 'https://resalecommunity.store';
+  const ownerKey = 'c'.repeat(64);
+  const app = createApp(connection.db, undefined, createHash('sha256').update(ownerKey).digest('hex'));
+  vi.stubEnv('FUEL_AI_SECRET_KEY', 'f'.repeat(64));
+  try {
+    const root = '/personal/api';
+    const openAIKey = 'sk-fuel-openai-test-placeholder';
+    const claudeKey = 'sk-fuel-anthropic-test-placeholder';
+    const signIn = await app.request('/personal/login', {
+      method: 'POST', headers: { Origin: origin }, body: new URLSearchParams({ key: ownerKey }),
+    });
+    const cookie = signIn.headers.get('Set-Cookie')!.split(';')[0]!;
+    const keyRequest = (provider: string, key: string | null, headers: HeadersInit = { Origin: origin, Cookie: cookie }) =>
+      app.request(root + '/meal-ai/key', { method: 'POST', headers, body: JSON.stringify({ provider, key }) });
+    const estimate = (provider: string, model: string, effort: string) => {
+      const form = new FormData();
+      form.set('provider', provider);
+      form.set('model', model);
+      form.set('effort', effort);
+      form.set('note', '150 g cooked pasta');
+      form.set('photo', new Blob([new Uint8Array([0xff, 0xd8, 0xff])], { type: 'image/jpeg' }), 'meal.jpg');
+      return app.request(root + '/meal-estimate', { method: 'POST', headers: { Origin: origin, Cookie: cookie }, body: form });
+    };
+    const output = JSON.stringify({ items: [{ food: 'Cooked pasta', grams: 20 }, { food: 'Banana', grams: 100 }] });
+    const request = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ status: 'completed', output: [
+        { type: 'reasoning' }, { type: 'message', content: [{ type: 'output_text', text: output }] },
+      ] }))
+      .mockResolvedValueOnce(Response.json({ stop_reason: 'end_turn', content: [
+        { type: 'thinking' }, { type: 'text', text: output },
+      ] }))
+      .mockResolvedValueOnce(new Response(null, { status: 401 }));
+    expect((await app.request(root + '/meal-ai')).status).toBe(401);
+    expect((await keyRequest('openai', openAIKey, { Origin: origin })).status).toBe(401);
+    expect((await keyRequest('openai', openAIKey, { Origin: 'https://other.example', Cookie: cookie })).status).toBe(403);
+    expect((await estimate('openai', 'gpt-6.2-sol', 'none')).status).toBe(400);
+    expect((await estimate('openai', 'gpt-6.2-sol', 'high')).status).toBe(409);
+
+    for (const [provider, key] of [['openai', openAIKey], ['anthropic', claudeKey]] as const) {
+      const saved = await keyRequest(provider, key);
+      expect(saved.status).toBe(200);
+      expect(saved.headers.get('Cache-Control')).toBe('no-store');
+      const body = await saved.text();
+      expect(body).not.toContain(key);
+      expect(JSON.parse(body).providers).toContainEqual(expect.objectContaining({ id: provider, connected: true }));
+    }
+    const credentials = JSON.stringify(await connection.db.select().from(mealAiConnections));
+    expect(credentials).not.toContain(openAIKey);
+    expect(credentials).not.toContain(claudeKey);
+
+    vi.stubGlobal('fetch', request);
+    const openai = await estimate('openai', 'gpt-6.2-sol', 'high');
+    expect(openai.status).toBe(200);
+    expect((await openai.json()).items[0].amount).toMatchObject({ measured: true, grams: 150 });
+    expect(request.mock.calls[0]![0]).toBe('https://api.openai.com/v1/responses');
+    const open = request.mock.calls[0]![1]!;
+    expect(new Headers(open.headers).get('Authorization')).toBe('Bearer ' + openAIKey);
+    expect(open.redirect).toBe('error');
+    expect(JSON.parse(String(open.body))).toMatchObject({
+      model: 'gpt-6.2-sol', reasoning: { effort: 'high' }, store: false,
+      input: [{ content: [{ type: 'input_text' }, { type: 'input_image', image_url: 'data:image/jpeg;base64,/9j/' }] }],
+    });
+
+    const claude = await estimate('anthropic', 'claude-sonnet-5-5', 'medium');
+    expect(claude.status).toBe(200);
+    expect((await claude.json()).items).toHaveLength(2);
+    expect(request.mock.calls[1]![0]).toBe('https://api.anthropic.com/v1/messages');
+    const anthropic = request.mock.calls[1]![1]!;
+    expect(new Headers(anthropic.headers).get('x-api-key')).toBe(claudeKey);
+    expect(JSON.parse(String(anthropic.body))).toMatchObject({
+      model: 'claude-sonnet-5-5', thinking: { type: 'adaptive' }, output_config: { effort: 'medium' },
+      messages: [{ content: [{ type: 'image', source: { type: 'base64', data: '/9j/' } }, { type: 'text' }] }],
+    });
+
+    const rejected = await estimate('anthropic', 'claude-sonnet-5-5', 'low');
+    expect(rejected.status).toBe(502);
+    expect(await rejected.json()).toEqual({ code: 'ai_key_rejected' });
+    expect((await keyRequest('openai', null)).status).toBe(200);
+    expect((await estimate('openai', 'gpt-6.2-sol', 'high')).status).toBe(409);
+    expect(request).toHaveBeenCalledTimes(3);
+  } finally {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  }
 });
 
 function freeEntry(changes: Partial<FoodEntryInput> = {}): FoodEntryInput {

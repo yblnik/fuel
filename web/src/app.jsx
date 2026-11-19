@@ -4,6 +4,7 @@ import './style.css';
 import { GlucosePanel, glucoseLabels } from './glucose.jsx';
 import { Icon, Sheet } from './ui.jsx';
 import { PhotoLog, photoLabels } from './photo-log.jsx';
+import { MealAiSettings, mealAiLabels, useMealAi } from './meal-ai.jsx';
 
 const base = '/fuel-private';
 const native = document.documentElement.hasAttribute('data-native');
@@ -14,6 +15,7 @@ const slots = ['breakfast','school_1','school_2','lunch','snack','dinner','desse
 const labels = {
   ...glucoseLabels,
   ...photoLabels,
+  ...mealAiLabels,
   diary:['Diary','Щоденник'], plan:['Plan','План'], gym:['Gym','Зал'], today:['Today','Сьогодні'],
   date:['Date','Дата'], prev:['Previous day','Попередній день'], next:['Next day','Наступний день'],
   add:['Log food','Записати їжу'], addPlan:['Plan a meal','Запланувати прийом їжі'],
@@ -340,7 +342,7 @@ function Glucose(props) {
   return <><div className="section-top"><h1>{t('glucose')}</h1></div><DayPicker {...props} />
     <Read state={state} t={t} reload={reload}>{day=><GlucosePanel {...props} day={day} useRead={useRead} timestamp={timestamp} />}</Read></>;
 }
-function Settings({lang,setLang,t,write}) {
+function Settings({lang,setLang,t,write,ai}) {
   const iphone = /iPhone|iPad/.test(navigator.userAgent) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
   return <>
     <div className="section-top"><h1>{t('settings')}</h1></div>
@@ -349,6 +351,7 @@ function Settings({lang,setLang,t,write}) {
       <div className="language-pick">{[['en','English'],['uk','Українська']].map(([id,name])=>
         <button key={id} lang={id} aria-pressed={lang===id} onClick={()=>setLang(id)}>{name}</button>)}</div>
     </section>
+    <MealAiSettings ai={ai} t={t} />
     <section className="panel settings-card">
       <h2>{t('downloads')}</h2>
       <a href={base+'/api/export?format=json'}><Icon name="download" size={20} />{t('export')} JSON</a>
@@ -369,6 +372,7 @@ function currentTab() {
   return [...tabs,'settings'].includes(hash) ? hash : window.location.search.includes('dexcom=') ? 'glucose' : 'diary';
 }
 function App() {
+  const ai = useMealAi(base);
   const [lang,setLang] = useState(()=>localStorage.getItem('fuel-language')==='uk'?'uk':'en');
   const [tab,setTab] = useState(currentTab);
   const [date,setDate] = useState(dateNow);
@@ -410,7 +414,7 @@ function App() {
     setTab(key);notify(null);setEditor(null);window.scrollTo({top:0});
   }
   const page = {diary:Diary,plan:Plan,gym:Gym,glucose:Glucose,settings:Settings}[tab];
-  const shared = {date,setDate,lang,setLang,t,revision,reload,write,edit};
+  const shared = {date,setDate,lang,setLang,t,revision,reload,write,edit,ai};
   return <>
     <header className="masthead"><div className="shell between">
       <button className="brand" onClick={()=>selectTab('diary')}><img src={base+'/icons/fuel-192.png'} width="34" height="34" alt="" /> Fuel</button>

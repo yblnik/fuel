@@ -15,6 +15,7 @@ EnvironmentFile=-/etc/fuel/private.env
 EnvironmentFile=-/etc/fuel/unlock.env
 EnvironmentFile=-/etc/fuel/dexcom.env
 EnvironmentFile=-/etc/fuel/gpt-actions.env
+EnvironmentFile=-/etc/fuel/ai.env
 ExecStartPre=/usr/bin/node dist/db/migrate.js
 ExecStart=/usr/bin/node dist/index.js
 Restart=on-failure

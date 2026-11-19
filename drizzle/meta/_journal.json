@@ -50,6 +50,13 @@
       "when": 1795027714863,
       "tag": "0006_owner_password_throttle",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1795070474664,
+      "tag": "0007_meal_ai_connections",
+      "breakpoints": true
     }
   ]
 }

@@ -17,6 +17,7 @@ import { DomainError } from '../domain/errors.js';
 import { createUnlock, ownerKey } from './unlock.js';
 import { unlockPage } from './unlock-page.js';
 import { estimateMeal } from './meal-estimate.js';
+import { cloudMealAi, cloudProvider, defaultMealAi, MealAiError, mealAiOptions, mealAiSelection, setMealAiKey } from './meal-ai.js';
 
 const base = 'https://resalecommunity.store/fuel-private';
 const path = '/fuel-private';
@@ -181,6 +182,25 @@ export function createPrivateRoutes(db: Database, keyHash: string) {
 
   app.get('/api/openapi.json', (c) => c.json(openApi()));
   app.get('/api/session', (c) => c.json({ unlocked: true }));
+  app.get('/api/meal-ai', async (c) => {
+    if (c.req.header('Authorization')) return c.json({ error: 'Open Fuel to manage meal AI.' }, 403);
+    return c.json(await mealAiOptions(db));
+  });
+  const keyChange = z.object({
+    provider: cloudProvider,
+    key: z.string().trim().regex(/^[A-Za-z0-9_-]{20,512}$/).nullable(),
+  });
+  app.post('/api/meal-ai/key', bodyLimit({ maxSize: 2048 }), async (c) => {
+    if (c.req.header('Authorization')) return c.json({ error: 'Open Fuel to manage meal AI.' }, 403);
+    const input = keyChange.safeParse(await c.req.json<unknown>().catch(() => null));
+    if (!input.success) return c.json({ error: 'Enter a valid API key.' }, 400);
+    try {
+      await setMealAiKey(db, input.data.provider, input.data.key);
+      return c.json(await mealAiOptions(db));
+    } catch {
+      return c.json({ error: 'Could not update the API key.' }, 503);
+    }
+  });
   let estimationActive = false;
   app.post('/api/meal-estimate', bodyLimit({ maxSize: 580_000 }), async (c) => {
     if (c.req.header('Authorization')) return c.json({ error: 'Open Fuel to estimate a meal.' }, 403);
@@ -189,6 +209,9 @@ export function createPrivateRoutes(db: Database, keyHash: string) {
     const body = await c.req.parseBody().catch(() => null);
     const input = z.object({ note: z.string().trim().max(800).default(''), lang: z.enum(['en', 'uk']).default('en') }).safeParse(body);
     if (!input.success || (!input.data.note && !body?.photo)) return c.json({ error: 'Send a meal photo or note.' }, 400);
+    const selection = body?.provider == null && body?.model == null && body?.effort == null
+      ? defaultMealAi : mealAiSelection.safeParse(body).data;
+    if (!selection) return c.json({ error: 'Choose an available model and effort.' }, 400);
     let photo: Buffer | undefined;
     if (body?.photo != null) {
       if (!(body.photo instanceof File) || body.photo.type !== 'image/jpeg' || body.photo.size > 550_000) return c.json({ error: 'Choose a supported meal photo.' }, 400);
@@ -198,9 +221,14 @@ export function createPrivateRoutes(db: Database, keyHash: string) {
     if (estimationActive) return c.json({ error: 'Another meal is being estimated.' }, 429);
     estimationActive = true;
     try {
-      return c.json(await estimateMeal(db, { ...input.data, photo }));
+      const engine = await cloudMealAi(db, selection);
+      return c.json(await estimateMeal(db, { ...input.data, photo, engine }));
     } catch (error) {
       if (error instanceof DomainError) return c.json({ error: error.message }, 422);
+      if (error instanceof MealAiError) {
+        const status = error.code === 'ai_not_connected' ? 409 : 502;
+        return c.json({ code: error.code }, status);
+      }
       console.error('Fuel meal estimation could not complete.');
       return c.json({ error: 'Meal estimation is temporarily unavailable.' }, 503);
     } finally {

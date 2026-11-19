@@ -8,7 +8,11 @@ On Android, unlock the site and choose **Settings → Install on Android** to ge
 
 Tap **Quick add** to take or choose a photo. Add any weights, preparation details or portions eaten that you know, then request an estimate. A short note also works on its own. Check the estimated foods and carbs, remove anything you did not eat, then save. Fuel saves the approved entries and nutrition ranges. Photography alone gives approximate portions.
 
-The private VPS processes photos in memory with a loopback-only llama.cpp service. Macronutrients use matching catalog entries or [USDA FoodData Central SR Legacy data](https://fdc.nal.usda.gov/download-datasets/). For some foods, Fuel uses a typical serving when the photo gives no usable scale and marks it in the estimate. Missing references or portions produce unknown macros. The Android camera uses a temporary capture cache before the app resizes the image for upload.
+By default, the VPS processes photos in memory with its local llama.cpp service. Expand **Meal AI** in Quick add to choose the provider, model and effort. Fuel remembers the selection on this device. To use ChatGPT or Claude, save the provider’s API key in **Settings → Meal AI** or in Quick add. When you request an estimate with a cloud provider selected, Fuel sends the photo and note to that provider using your API key. [OpenAI keys](https://platform.openai.com/api-keys) · [Claude keys](https://platform.claude.com/settings/keys)
+
+Macronutrients use matching catalog entries or [USDA FoodData Central SR Legacy data](https://fdc.nal.usda.gov/download-datasets/). For some foods, Fuel uses a typical serving when the photo gives no usable scale and marks it in the estimate. Missing references or portions produce unknown macros. The Android camera uses a temporary capture cache before the app resizes the image for upload.
+
+Cloud keys are encrypted using a 32-byte hex `FUEL_AI_SECRET_KEY` from the root-only `/etc/fuel/ai.env`. Keep that file through releases. The scheduled diary backup and exports omit the stored API keys.
 
 ## Assistant access
 
