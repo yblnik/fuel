@@ -38,9 +38,9 @@ const webRoot = new URL('../private-web/', import.meta.url);
 const contentSecurity = [
   "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'",
   "manifest-src 'self'; worker-src 'self'",
-  // The sandbox API redirects the OAuth form navigation to Dexcom's hosted login.
+  // The sandbox API redirects via Dexcom's platform host to its developer login.
   "form-action 'self' https://sandbox-api.dexcom.com https://developer-api-prod-us.platform.dexcomdev.com"
-    + " https://api.dexcom.com https://api.dexcom.eu https://api.dexcom.jp",
+    + " https://developer.dexcom.com https://api.dexcom.com https://api.dexcom.eu https://api.dexcom.jp",
   "frame-ancestors 'none'; base-uri 'none'",
 ].join('; ');
 const publicAssets = new Map([
