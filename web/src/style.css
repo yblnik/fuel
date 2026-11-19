@@ -244,6 +244,30 @@ summary { cursor: pointer; font-weight: 700; }
   border-top: 1px solid var(--line);
 }
 .sheet-footer button { width: 100%; min-height: 50px; }
+.meal-photo-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
+.meal-photo-actions button { min-height: 108px; flex-direction: column; font-size: .94rem; }
+.meal-photo-preview { position: relative; height: clamp(128px, 30dvh, 230px); border-radius: 15px; overflow: hidden; background: var(--soft); }
+.meal-photo-preview img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.meal-photo-preview button { position: absolute; inset: 8px 8px auto auto; }
+.photo-form textarea { min-height: 78px; }
+.photo-footer button.plain { min-height: 44px; margin-top: 5px; font-size: .87rem; }
+.estimation-status { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: .9rem; }
+.photo-review-title { min-height: 36px; }
+.photo-review-title button { text-align: end; font-size: .85rem; }
+.estimate-items { display: grid; gap: 6px; }
+.estimate-item {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) auto auto;
+  gap: 3px 8px;
+  align-items: center;
+  padding: 9px 7px 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.estimate-item small { display: block; margin-top: 2px; color: var(--muted); }
+.estimate-item strong { overflow-wrap: anywhere; }
+.estimate-reference { grid-column: 1 / -1; }
+.estimate-macro { text-align: right; }
 .plan-day h2 { margin-bottom: 7px; }
 .plan-day.drop-target { border-style: dashed; border-color: #64806b; }
 .workout-banner h2 { font-size: 1.45rem; }

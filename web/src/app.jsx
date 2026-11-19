@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import './style.css';
 import { GlucosePanel, glucoseLabels } from './glucose.jsx';
 import { Icon, Sheet } from './ui.jsx';
+import { PhotoLog, photoLabels } from './photo-log.jsx';
 
 const base = '/fuel-private';
 const native = document.documentElement.hasAttribute('data-native');
@@ -12,6 +13,7 @@ const nutrients = ['carbs', 'protein', 'fat', 'kcal'];
 const slots = ['breakfast','school_1','school_2','lunch','snack','dinner','dessert','other'];
 const labels = {
   ...glucoseLabels,
+  ...photoLabels,
   diary:['Diary','Щоденник'], plan:['Plan','План'], gym:['Gym','Зал'], today:['Today','Сьогодні'],
   date:['Date','Дата'], prev:['Previous day','Попередній день'], next:['Next day','Наступний день'],
   add:['Log food','Записати їжу'], addPlan:['Plan a meal','Запланувати прийом їжі'],
@@ -418,7 +420,11 @@ function App() {
       {React.createElement(page,{key:date,...shared})}
     </main>
     {editor && <Sheet title={t(editor.entry?'edit':editor.plan?'addPlan':'add')} t={t} close={()=>setEditor(null)}>
-      <FoodForm {...shared} {...editor} close={()=>setEditor(null)} busy={busy} message={message} />
+      {editor.entry || editor.plan || editor.manual
+        ? <FoodForm {...shared} {...editor} close={()=>setEditor(null)} busy={busy} message={message} />
+        : <PhotoLog {...shared} base={base} macro={macro} Slot={Slot} dateNow={dateNow} now={()=>timeText(new Date())}
+          timestamp={timestamp} close={()=>setEditor(null)} busy={busy} message={message}
+          useCatalog={()=>setEditor(current=>({...current,manual:true}))} />}
     </Sheet>}
     {message && !editor && <div className={'toast'+(message.error?' error':'')} role={message.error?'alert':'status'}>{t(message.key)}
       {message.key==='unauthorized' && <> <a href={base+'/unlock'}>{t('login')}</a></>}</div>}

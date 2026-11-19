@@ -21,6 +21,7 @@ import { createTraining } from '../src/domain/training.js';
 import { parseClarity } from '../src/glucose/clarity.js';
 import { createDexcom, importPersonalGlucose } from '../src/glucose/dexcom.js';
 import { callGlucoseTool, glucoseTools } from '../src/glucose/tools.js';
+import { estimateMeal } from '../src/private/meal-estimate.js';
 import { spikeTools } from '../src/spike/contracts.js';
 import type { SpikeTool } from '../src/spike/contracts.js';
 
@@ -79,6 +80,38 @@ beforeEach(async () => {
     grocery_items, grocery_lists, handoff_notes, day_notes, exercises, workout_templates, rotation_state,
     workout_sessions, set_logs, body_notes, owner_sessions, owner_unlock, glucose_readings, dexcom_connections`;
   await Promise.all([connection.db.execute(clearDiary), spikeConnection.db.execute(clearDiary)]);
+});
+
+it('calculates a photo meal from known nutrition profiles and carries missing information through', async () => {
+  const transport: typeof fetch = async (url, init) => {
+    expect(url).toBe('http://127.0.0.1:8814/v1/chat/completions');
+    const prompt = JSON.parse(String(init?.body));
+    expect(prompt.messages[0].content[1].image_url.url).toMatch(/^data:image\/jpeg;base64,/);
+    return Response.json({ choices: [{ message: { content: JSON.stringify({ items: [
+      { food: 'Cooked pasta', grams: 150 },
+      { food: 'Banana', grams: 100 },
+      { food: 'Banana', grams: 100 },
+      { food: 'Grilled chicken wings', grams: null },
+      { food: 'Unlabelled drink', grams: null },
+    ] }) } }] });
+  };
+  const result = await estimateMeal(connection.db, { note: '150 g cooked pasta', lang: 'en', photo: Buffer.from([0xff, 0xd8, 0xff]) }, transport);
+  expect(result.items).toHaveLength(4);
+  expect(result.items[0]).toMatchObject({ amount: { measured: true, grams: 150, min: 150, max: 150 },
+    basis: 'cooked', macros: { carbs: { min: 46.29, max: 46.29 } } });
+  expect(result.items[1]).toMatchObject({ amount: { measured: false, min: 65, max: 135 },
+    macros: { carbs: { min: 14.85, max: 30.83 } } });
+  expect(result.items[2]).toMatchObject({ amount: { grams: 85, typical: true }, macros: { carbs: { min: 0, max: 0 } } });
+  expect(result.items[3]).toMatchObject({ amount: null, source: null, macros: { carbs: null, kcal: null } });
+  const only = await estimateMeal(connection.db, { note: '120 g cooked chicken only. I did not eat the sides.', lang: 'en',
+    photo: Buffer.from([0xff, 0xd8, 0xff]) }, async () => { throw new Error('Explicit foods should take priority'); });
+  expect(only.items).toMatchObject([{ amount: { measured: true, grams: 120 }, macros: { carbs: { min: 0, max: 0 } } }]);
+  const app = createApp(connection.db, undefined, 'a'.repeat(64));
+  const form = new FormData();
+  form.set('note', 'pasta');
+  expect((await app.request('/personal/api/meal-estimate', {
+    method: 'POST', headers: { Origin: 'https://resalecommunity.store' }, body: form,
+  })).status).toBe(401);
 });
 
 function freeEntry(changes: Partial<FoodEntryInput> = {}): FoodEntryInput {

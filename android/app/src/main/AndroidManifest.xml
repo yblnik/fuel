@@ -8,6 +8,11 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Fuel"
         android:usesCleartextTraffic="false">
+        <provider
+            android:name=".MealPhotoProvider"
+            android:authorities="app.fuel.diary.photos"
+            android:exported="false"
+            android:grantUriPermissions="true" />
         <activity
             android:name=".FuelActivity"
             android:configChanges="orientation|screenSize|keyboardHidden"

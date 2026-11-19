@@ -16,6 +16,7 @@ import { parseClarity } from '../glucose/clarity.js';
 import { DomainError } from '../domain/errors.js';
 import { createUnlock, ownerKey } from './unlock.js';
 import { unlockPage } from './unlock-page.js';
+import { estimateMeal } from './meal-estimate.js';
 
 const base = 'https://resalecommunity.store/fuel-private';
 const path = '/fuel-private';
@@ -33,7 +34,7 @@ export function privateKeyHash() {
 
 const home = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Fuel</title><main><h1>Fuel</h1><p>Your private diary is ready.</p><form method="post" action="${path}/logout"><button>Sign out</button></form></main></html>`;
 const webRoot = new URL('../private-web/', import.meta.url);
-const contentSecurity = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; form-action 'self' https://sandbox-api.dexcom.com https://api.dexcom.com https://api.dexcom.eu https://api.dexcom.jp; frame-ancestors 'none'; base-uri 'none'";
+const contentSecurity = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; form-action 'self' https://sandbox-api.dexcom.com https://api.dexcom.com https://api.dexcom.eu https://api.dexcom.jp; frame-ancestors 'none'; base-uri 'none'";
 const publicAssets = new Map([
   ['manifest.webmanifest', 'application/manifest+json'], ['sw.js', 'text/javascript; charset=utf-8'],
   ['login.css', 'text/css; charset=utf-8'],
@@ -180,6 +181,32 @@ export function createPrivateRoutes(db: Database, keyHash: string) {
 
   app.get('/api/openapi.json', (c) => c.json(openApi()));
   app.get('/api/session', (c) => c.json({ unlocked: true }));
+  let estimationActive = false;
+  app.post('/api/meal-estimate', bodyLimit({ maxSize: 580_000 }), async (c) => {
+    if (c.req.header('Authorization')) return c.json({ error: 'Open Fuel to estimate a meal.' }, 403);
+    if (estimationActive) return c.json({ error: 'Another meal is being estimated.' }, 429);
+    if (!c.req.header('Content-Type')?.toLowerCase().startsWith('multipart/form-data;')) return c.json({ error: 'Send a meal photo or note.' }, 400);
+    const body = await c.req.parseBody().catch(() => null);
+    const input = z.object({ note: z.string().trim().max(800).default(''), lang: z.enum(['en', 'uk']).default('en') }).safeParse(body);
+    if (!input.success || (!input.data.note && !body?.photo)) return c.json({ error: 'Send a meal photo or note.' }, 400);
+    let photo: Buffer | undefined;
+    if (body?.photo != null) {
+      if (!(body.photo instanceof File) || body.photo.type !== 'image/jpeg' || body.photo.size > 550_000) return c.json({ error: 'Choose a supported meal photo.' }, 400);
+      photo = Buffer.from(await body.photo.arrayBuffer());
+      if (photo[0] !== 0xff || photo[1] !== 0xd8 || photo[2] !== 0xff) return c.json({ error: 'Choose a supported meal photo.' }, 400);
+    }
+    if (estimationActive) return c.json({ error: 'Another meal is being estimated.' }, 429);
+    estimationActive = true;
+    try {
+      return c.json(await estimateMeal(db, { ...input.data, photo }));
+    } catch (error) {
+      if (error instanceof DomainError) return c.json({ error: error.message }, 422);
+      console.error('Fuel meal estimation could not complete.');
+      return c.json({ error: 'Meal estimation is temporarily unavailable.' }, 503);
+    } finally {
+      estimationActive = false;
+    }
+  });
   app.get('/download/android', async (c) => {
     if (c.req.header('Authorization')) return c.json({ error: 'Open Fuel to get the Android app.' }, 403);
     const apk = await readFile('/opt/fuel/mobile/Fuel-Android.apk').catch(() => undefined);

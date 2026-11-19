@@ -3,6 +3,7 @@ package app.fuel.diary;
 import android.app.Activity;
 import android.app.DownloadManager;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Insets;
@@ -10,6 +11,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.provider.MediaStore;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.webkit.CookieManager;
@@ -50,13 +52,14 @@ public final class FuelActivity extends Activity {
         ASSET_HEADERS.put("Cache-Control", "no-store");
         ASSET_HEADERS.put("X-Content-Type-Options", "nosniff");
         ASSET_HEADERS.put("Content-Security-Policy",
-                "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "
+                "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; "
                 + "form-action 'self' https://sandbox-api.dexcom.com https://api.dexcom.com https://api.dexcom.eu https://api.dexcom.jp; "
                 + "base-uri 'none'");
     }
 
     private WebView web;
     private ValueCallback<Uri[]> fileCallback;
+    private Uri capturedPhoto;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -167,9 +170,23 @@ public final class FuelActivity extends Activity {
             if (!fuel(Uri.parse(view.getUrl() == null ? "" : view.getUrl()))) return false;
             if (fileCallback != null) fileCallback.onReceiveValue(null);
             fileCallback = callback;
+            boolean wantImage = Arrays.stream(params.getAcceptTypes()).anyMatch(type -> type.startsWith("image/"));
+            if (wantImage && params.isCaptureEnabled()) {
+                try {
+                    capturedPhoto = MealPhotoProvider.allocate(FuelActivity.this);
+                    Intent camera = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+                    camera.putExtra(MediaStore.EXTRA_OUTPUT, capturedPhoto);
+                    camera.setClipData(ClipData.newRawUri("Meal photo", capturedPhoto));
+                    camera.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                    startActivityForResult(camera, PICK_CLARITY_FILE);
+                    return true;
+                } catch (ActivityNotFoundException | IOException unavailable) {
+                    capturedPhoto = null;
+                }
+            }
             try {
                 Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-                picker.setType("*/*");
+                picker.setType(wantImage ? "image/*" : "*/*");
                 picker.addCategory(Intent.CATEGORY_OPENABLE);
                 startActivityForResult(picker, PICK_CLARITY_FILE);
                 return true;
@@ -185,7 +202,8 @@ public final class FuelActivity extends Activity {
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
         if (request != PICK_CLARITY_FILE || fileCallback == null) return;
-        Uri uri = result == RESULT_OK && data != null ? data.getData() : null;
+        Uri uri = result == RESULT_OK ? (capturedPhoto != null ? capturedPhoto : data == null ? null : data.getData()) : null;
+        capturedPhoto = null;
         fileCallback.onReceiveValue(uri != null && "content".equals(uri.getScheme()) ? new Uri[] { uri } : null);
         fileCallback = null;
     }

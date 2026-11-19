@@ -4,6 +4,12 @@ Open [Fuel](https://resalecommunity.store/fuel-private/) and enter the owner pas
 
 On Android, unlock the site and choose **Settings → Install on Android** to get the signed APK. Open the download to install Fuel. On iPhone, open Fuel in Safari and select **Share → Add to Home Screen**. The Today, Plan, Gym, and Glucose tabs share the same diary. The date and recorded meal times use Europe/Kyiv.
 
+## Photo logging
+
+Tap **Quick add** to take or choose a photo. Add any weights, preparation details or portions eaten that you know, then request an estimate. A short note also works on its own. Check the estimated foods and carbs, remove anything you did not eat, then save. Fuel saves the approved entries and nutrition ranges. Photography alone gives approximate portions.
+
+The private VPS processes photos in memory with a loopback-only llama.cpp service. Macronutrients use matching catalog entries or [USDA FoodData Central SR Legacy data](https://fdc.nal.usda.gov/download-datasets/). For some foods, Fuel uses a typical serving when the photo gives no usable scale and marks it in the estimate. Missing references or portions produce unknown macros. The Android camera uses a temporary capture cache before the app resizes the image for upload.
+
 ## Assistant access
 
 Add `https://resalecommunity.store/fuel-private/mcp` as a custom connector in Claude. During OAuth approval, Fuel asks for the owner's Fuel access key. Claude receives data returned by its Fuel tool calls. Keep the [fictional connector site](https://fuel-connector.romanbarabanchik.chatgpt.site) for testing.

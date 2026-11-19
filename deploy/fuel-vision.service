@@ -1,0 +1,28 @@
+[Unit]
+Description=Fuel private meal photo inference
+After=network.target
+
+[Service]
+Type=exec
+User=fuel
+Group=fuel
+Environment=LD_LIBRARY_PATH=/opt/fuel/vision/runtime
+ExecStart=/opt/fuel/vision/runtime/llama-server --model /opt/fuel/vision/model.gguf --mmproj /opt/fuel/vision/mmproj.gguf --host 127.0.0.1 --port 8814 --ctx-size 2048 --parallel 1 --threads 1 --threads-batch 1 --batch-size 128 --ubatch-size 128 --image-max-tokens 256 --reasoning off --no-webui --log-disable
+Restart=on-failure
+RestartSec=10s
+Nice=12
+CPUQuota=85%
+CPUWeight=20
+MemoryHigh=1250M
+MemoryMax=1450M
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+IPAddressDeny=any
+IPAddressAllow=localhost
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target
